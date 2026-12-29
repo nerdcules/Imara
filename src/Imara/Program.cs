@@ -14,6 +14,11 @@ if (args is ["-h" or "--help"])
     return 0;
 }
 
+if (args is ["copies", var folder, ..])
+{
+    return Imara.Copies.CopiesCommand.Run(Path.GetFullPath(folder), args.Contains("--json"), Console.Out, Console.Error);
+}
+
 var options = args.Where(a => a.StartsWith('-')).ToList();
 if (args.Where(a => !a.StartsWith('-')).ToList() is not ["check", var path] || options.Any(o => o is not ("--json" or "--include-tests")))
 {

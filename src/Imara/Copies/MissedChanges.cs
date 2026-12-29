@@ -6,8 +6,16 @@ internal sealed record MissedEdit(int ChangedLine, int MissedLine, string Old, s
 /// <summary>A commit changed one copy, and another copy still has the old code.</summary>
 internal sealed record MissedChange(Commit Commit, Function Changed, Function Missed, double Shared, IReadOnlyList<MissedEdit> Edits)
 {
-    /// <summary>The change would make sense in the other copy as it stands, and it is a repair: the commit says so, or it added a check, error handling or a wait.</summary>
-    public bool IsLikely => (Shared >= 0.6 || LastName(Changed) == LastName(Missed)) && Edits.Any(e => e.Fits && (e.Protects || Words.SaysFix(Commit.Subject)));
+    /// <summary>
+    /// The change would make sense in the other copy as it stands, and it is a repair: it added a check, error handling
+    /// or a wait. In functions of the same name, a commit that says it repairs something is enough.
+    /// </summary>
+    public bool IsLikely => (Shared >= 0.6 || SameName) && Edits.Any(e => e.Fits && (e.Protects || (SameName && Words.SaysFix(Commit.Subject))));
+
+    private bool SameName => LastName(Changed.Name) == LastName(Missed.Name);
+
+    /// <summary>The function's own name. One without a name, such as a callback, goes by the functions around it as well.</summary>
+    private static string LastName(string name) => name.LastIndexOf('.') is var dot && (name.EndsWith("()", StringComparison.Ordinal) || name.EndsWith("function", StringComparison.Ordinal)) ? name : name[(dot + 1)..];
 
     /// <summary>One commit's change to one function, whatever the number of copies that missed it.</summary>
     public (string, Function) Finding => (Commit.Id, Changed);
@@ -55,7 +63,7 @@ internal static class MissedChanges
                             found.Add((change.Commit, now, copy, shared, new MissedEdit(now.Tokens[at.Now].Line, copy.Tokens[at.Copy].Line,
                                 Text(old.Tokens[edit.OldStart..edit.OldEnd]), Text(changed.Tokens[edit.NewStart..edit.NewEnd]),
                                 Words.Guards(changed.Tokens[edit.NewStart..edit.NewEnd]) > Words.Guards(old.Tokens[edit.OldStart..edit.OldEnd]),
-                                Words.Fits(changed.Tokens[edit.NewStart..edit.NewEnd], Outermost(copy)) && !Words.IsAlreadyIn(changed.Tokens[edit.NewStart..edit.NewEnd], Outermost(copy)))));
+                                Words.Fits(changed.Tokens[edit.NewStart..edit.NewEnd], copy) && !Words.IsAlreadyIn(changed.Tokens[edit.NewStart..edit.NewEnd], Words.Outermost(copy)))));
                         }
                     }
                 }
@@ -80,9 +88,6 @@ internal static class MissedChanges
         }
     }
 
-    private static ReadOnlySpan<Token> Outermost(Function function) =>
-        function.File.Functions.Where(f => f.Start <= function.Start && f.End >= function.End).MaxBy(f => f.Length)!.Tokens;
-
     private static Function? Same(SourceFile file, string name) => file.Functions.Where(f => f.Name == name).Take(2).ToList() is [var only] ? only : null;
 
     private static (int Now, int Copy)? Missed(ReadOnlySpan<Token> old, ReadOnlySpan<Token> changed, Edit edit, ReadOnlySpan<Token> now, ReadOnlySpan<Token> copy)
@@ -95,9 +100,9 @@ internal static class MissedChanges
         var before = Math.Min(Neighbours, edit.OldStart);
         var after = Math.Min(Neighbours, old.Length - edit.OldEnd);
         var was = old[(edit.OldStart - before)..(edit.OldEnd + after)];
-        var became = changed[(edit.NewStart - before)..Math.Min(edit.NewEnd + after, changed.Length)];
+        var became = changed[Math.Max(0, edit.NewStart - before)..Math.Min(edit.NewEnd + after, changed.Length)];
         var (inCopy, inNow) = (IndexOf(copy, was), IndexOf(now, became));
-        return inCopy >= 0 && inNow >= 0 && IndexOf(now, was) < 0 && IndexOf(copy, became) < 0 ? (inNow + before, inCopy + before) : null;
+        return inCopy >= 0 && inNow >= 0 && IndexOf(now, was) < 0 && IndexOf(copy, became) < 0 ? (inNow + Math.Min(before, edit.NewStart), inCopy + before) : null;
     }
 
     private static int IndexOf(ReadOnlySpan<Token> tokens, ReadOnlySpan<Token> part)

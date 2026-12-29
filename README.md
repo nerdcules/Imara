@@ -1,0 +1,45 @@
+# Imara
+
+Imara finds places where code does the same job in several ways and some of them are wrong. *Imara* is Swahili for strong, firm and stable.
+
+The first check looks at C# methods that run another program and capture its output. It reports the ones that can hang, and names a method in the same codebase that already does it safely.
+
+```bash
+dotnet run --project src/Imara -- check path/to/App.slnx
+```
+
+| Option | Meaning |
+|---|---|
+| `--json` | Machine-readable output |
+| `--include-tests` | Check test projects too |
+
+Exit codes: **0** no problems, **1** problems found, **2** some code could not be checked. Restore the solution first (`dotnet restore`).
+
+## What it reports
+
+- A time limit that starts only after all output has been read, so it never applies.
+- No time limit at all.
+- An output stream that is captured but never read, or is read only after the other one has ended.
+
+## Limits
+
+- C# only, and one check so far.
+- It reads one method at a time and goes by the order of the source text. A method that hands the program to other code is listed as "not judged".
+- It trusts any cancellation token as a time limit, although a token may never be cancelled.
+- If one method starts several programs, they are judged together.
+
+## CodeGraph
+
+Imara does not need CodeGraph installed. It bundles two small libraries from it, `CodeGraph.Processes` and `CodeGraph.Workspaces`, as packages in `packages/`. To update them, run this in the CodeGraph repository with a new version number, then change the version in `src/Imara/Imara.csproj`:
+
+```bash
+dotnet pack src/CodeGraph.Processes -c Release -p:Version=0.1.1 -o <imara>/packages
+dotnet pack src/CodeGraph.Workspaces -c Release -p:Version=0.1.1 -o <imara>/packages
+```
+
+## Tests
+
+```bash
+dotnet build Imara.slnx
+dotnet test --solution Imara.slnx --no-build
+```

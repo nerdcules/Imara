@@ -19,13 +19,13 @@ Exit codes: **0** no problems, **1** problems found, **2** some code could not b
 
 - A time limit that starts only after all output has been read, so it never applies.
 - No time limit at all.
-- An output stream that is captured but never read, or is read only after the other one has ended.
+- An output stream that is captured but never read, or is read only after the other one, or the program, has ended.
 
 ## Limits
 
 - C# only, and one check so far.
-- It reads one method at a time and goes by the order of the source text. A method that hands the program to other code is listed as "not judged".
-- It trusts any cancellation token as a time limit, although a token may never be cancelled.
+- It reads one method at a time. If the program or its time limit is up to other code, the method is listed as "not judged".
+- On six open-source projects it had not seen, 8 of its 9 "unsafe" verdicts were right and both "safe" ones were wrong. Those mistakes are fixed, but it has not been tried on new code since: see `diagnostics/field-test.md`.
 - If one method starts several programs, they are judged together.
 
 ## CodeGraph

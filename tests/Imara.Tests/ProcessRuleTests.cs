@@ -26,7 +26,7 @@ public sealed class ProcessRuleTests
             {
                 Process kept;
                 static void Use(Process p) { }
-                async Task<{{returns}}> M(CancellationToken token)
+                async Task<{{returns}}> M(CancellationToken token, bool capture = true, int longest = Timeout.Infinite)
                 {
                     await Task.Yield();
                     var info = new ProcessStartInfo("git") { {{redirects}} };
@@ -84,10 +84,10 @@ public sealed class ProcessRuleTests
     }
 
     [Fact]
-    public void Events_and_a_cancellation_token_are_safe()
+    public void A_token_from_the_caller_leaves_the_limit_to_the_caller()
     {
         var site = Site("using var p = Process.Start(info); p.BeginOutputReadLine(); p.BeginErrorReadLine(); await p.WaitForExitAsync(token); return null;");
-        Assert.Equal(Verdict.Safe, site.Verdict);
+        Assert.Equal(Verdict.NotJudged, site.Verdict);
     }
 
     [Fact]
@@ -110,6 +110,103 @@ public sealed class ProcessRuleTests
             if (!p.WaitForExit(5000)) { Use(p); return null; }
             return o.Result + e.Result;
             """).Verdict);
+
+    // The cases below come from running the rule on open-source projects: see diagnostics/field-test.md.
+
+    [Theory]
+    [InlineData("return p.StandardOutput.ReadToEnd();")]
+    [InlineData("return await p.StandardOutput.ReadToEndAsync();")]
+    [InlineData("using var reader = p.StandardOutput; return reader.ReadToEnd();")]
+    public void Reading_only_after_the_program_has_ended_is_reported(string read)
+    {
+        var site = Site($"using var p = Process.Start(info); if (!p.WaitForExit(5000)) {{ p.Kill(); return null; }} {read}", "RedirectStandardOutput = true");
+        Assert.StartsWith("It reads standard output only after waiting for the program to end", Assert.Single(site.Problems), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("var o = await p.StandardOutput.ReadToEndAsync(); var e = await p.StandardError.ReadToEndAsync();")]
+    [InlineData("var o = p.StandardOutput.ReadToEndAsync().GetAwaiter().GetResult(); var e = p.StandardError.ReadToEndAsync().Result;")]
+    [InlineData("var t = p.StandardOutput.ReadToEndAsync(); var o = await t.ConfigureAwait(false); var e = p.StandardError.ReadToEnd();")]
+    [InlineData("string o; while ((o = p.StandardOutput.ReadLine()) != null) { } var e = p.StandardError.ReadToEnd();")]
+    public void Finishing_one_stream_before_starting_the_other_is_reported_however_it_is_written(string reads)
+    {
+        var site = Site($"using var p = Process.Start(info); {reads} p.WaitForExit(5000); return null;");
+        Assert.Contains(site.Problems, p => p.StartsWith("The time limit starts only after", StringComparison.Ordinal));
+        Assert.Contains(site.Problems, p => p.StartsWith("It reads error output only after the other stream", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Waiting_for_both_reads_before_the_limit_is_too_late()
+    {
+        var site = Site("""
+            using var p = Process.Start(info);
+            var o = p.StandardOutput.ReadToEndAsync(); var e = p.StandardError.ReadToEndAsync();
+            await Task.WhenAll(o, e);
+            p.WaitForExit(5000);
+            return null;
+            """);
+        Assert.StartsWith("The time limit starts only after", Assert.Single(site.Problems), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Reads_inside_tasks_run_side_by_side()
+    {
+        const string Reads = "using var p = Process.Start(info); var o = Task.Run(() => p.StandardOutput.ReadToEnd()); var e = Task.Run(() => p.StandardError.ReadToEnd());";
+        Assert.Equal(Verdict.Safe, Site(Reads + " if (!p.WaitForExit(5000)) { p.Kill(); } return null;").Verdict);
+        Assert.Equal(Verdict.NotJudged, Site(Reads + " return null;").Verdict);
+    }
+
+    [Fact]
+    public void A_whole_run_inside_one_lambda_is_still_read_in_order() =>
+        Assert.Equal(Verdict.Unsafe, Site("Func<string> f = () => { using var p = Process.Start(info); var o = p.StandardOutput.ReadToEnd(); p.WaitForExit(); return o; }; return f();").Verdict);
+
+    [Fact]
+    public void Code_on_different_paths_is_not_put_in_order()
+    {
+        var site = Site("""
+            using var p = Process.Start(info);
+            if (token.IsCancellationRequested) { var all = p.StandardOutput.ReadToEnd(); p.WaitForExit(); return all; }
+            var o = p.StandardOutput.ReadToEndAsync();
+            if (!o.Wait(5000) || !p.WaitForExit(5000)) return null;
+            return o.Result;
+            """, "RedirectStandardOutput = true");
+        Assert.StartsWith("On one path, nothing limits how long it waits", Assert.Single(site.Problems), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("p.WaitForExit(-1);")]
+    [InlineData("p.WaitForExit(Timeout.Infinite);")]
+    [InlineData("await p.WaitForExitAsync(CancellationToken.None);")]
+    [InlineData("await p.WaitForExitAsync(default);")]
+    public void A_limit_that_never_ends_is_no_limit(string wait) =>
+        Assert.StartsWith("Nothing limits", Assert.Single(Site($"using var p = Process.Start(info); p.BeginOutputReadLine(); {wait} return null;", "RedirectStandardOutput = true").Problems), StringComparison.Ordinal);
+
+    [Theory]
+    [InlineData("using var limit = new CancellationTokenSource(5000); await p.WaitForExitAsync(limit.Token);")]
+    [InlineData("using var limit = CancellationTokenSource.CreateLinkedTokenSource(token); limit.CancelAfter(5000); await p.WaitForExitAsync(limit.Token);")]
+    [InlineData("await p.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));")]
+    public void Limits_set_in_the_method_count(string wait) =>
+        Assert.Equal(Verdict.Safe, Site($"using var p = Process.Start(info); p.BeginOutputReadLine(); p.BeginErrorReadLine(); {wait} return null;").Verdict);
+
+    [Fact]
+    public void Cleaning_up_after_a_limit_needs_no_limit_of_its_own() =>
+        Assert.Equal(Verdict.Safe, Site("""
+            using var p = Process.Start(info); p.BeginOutputReadLine(); p.BeginErrorReadLine();
+            if (!p.WaitForExit(5000)) { p.Kill(); }
+            p.WaitForExit();
+            return null;
+            """).Verdict);
+
+    [Theory]
+    [InlineData("using var p = Process.Start(info); p.BeginOutputReadLine(); p.BeginErrorReadLine(); p.WaitForExit(longest); return null;")]
+    [InlineData("kept = Process.Start(info); kept.BeginOutputReadLine(); kept.BeginErrorReadLine(); if (kept.WaitForExit(100)) throw new Exception(); return null;")]
+    [InlineData("using var p = Process.Start(info); _ = Task.Run(() => p.Kill()); p.BeginOutputReadLine(); p.BeginErrorReadLine(); p.WaitForExit(); return null;")]
+    public void A_limit_that_may_be_infinite_or_is_kept_elsewhere_is_not_judged(string body) =>
+        Assert.Equal(Verdict.NotJudged, Site(body).Verdict);
+
+    [Fact]
+    public void Output_that_is_only_sometimes_captured_is_not_judged() =>
+        Assert.Equal(Verdict.NotJudged, Site("using var p = Process.Start(info); p.WaitForExit(); return null;", "RedirectStandardOutput = capture").Verdict);
 
     [Fact]
     public void Each_local_function_is_its_own_method_and_same_named_types_do_not_count()

@@ -111,7 +111,7 @@ internal static class CheckCommand
         if (notJudged.Count > 0)
         {
             text.WriteLine();
-            text.WriteLine("Not judged, because the program is handed to other code or nothing waits for it here:");
+            text.WriteLine("Not judged, because the program or its time limit is up to other code, or nothing waits for it here:");
             foreach (var site in notJudged)
             {
                 text.WriteLine($"  {At(site, root)}  {site.Method}");

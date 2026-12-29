@@ -25,7 +25,7 @@ internal sealed record ProcessSite(string File, int Line, string Method, Verdict
 /// Finds the methods that start a program and capture its output, and checks the two things such copies tend to
 /// disagree on: a time limit that really applies, and draining both output pipes. It reads one method at a time and
 /// goes by the order of the source text, apart from branches that cannot both run and lambdas that run alongside; it
-/// does not follow a process into other methods.
+/// does not follow a process into other methods, and a method that handles several programs is never called safe.
 /// </summary>
 internal static class ProcessRule
 {
@@ -89,7 +89,12 @@ internal static class ProcessRule
     }
 
     /// <summary>A point where the method stops until the program ends (<see cref="Stream"/> is null) or a stream does.</summary>
-    private sealed record Block(SyntaxNode Node, Limit Limit, bool IsRead, string? Stream);
+    /// <param name="ToEnd">False for a read of a single line or block, which does not wait for the stream to end.</param>
+    /// <param name="Program">The variable that holds the program, when the call names it.</param>
+    private sealed record Block(SyntaxNode Node, Limit Limit, bool IsRead, string? Stream, bool ToEnd = true, ISymbol? Program = null);
+
+    /// <summary>A read that was started and kept as a task.</summary>
+    private sealed record ReadTask(string Stream, Limit Limit, bool ToEnd, ISymbol? Program);
 
     private sealed class Reader(SemanticModel model, INamedTypeSymbol process, INamedTypeSymbol startInfo, CancellationToken cancellationToken)
     {
@@ -99,7 +104,10 @@ internal static class ProcessRule
         private readonly Dictionary<string, SyntaxNode> _firstRead = [];
         private readonly List<Block> _blocks = [];
         private readonly Dictionary<ISymbol, string> _streamLocals = new(SymbolEqualityComparer.Default);
-        private readonly Dictionary<ISymbol, string> _readTasks = new(SymbolEqualityComparer.Default);
+        private readonly Dictionary<ISymbol, ReadTask> _readTasks = new(SymbolEqualityComparer.Default);
+        private readonly Dictionary<string, List<SyntaxNode>> _reads = [];
+        private readonly HashSet<string> _emptied = [];
+        private readonly HashSet<ISymbol> _programs = new(SymbolEqualityComparer.Default);
         private SyntaxNode _body = null!;
         private SyntaxNode _start = null!;
         private bool _setsTimer;
@@ -121,9 +129,10 @@ internal static class ProcessRule
             var problems = Problems();
             var limited = _blocks.Any(b => b.Limit == Limit.Set);
             var handlesItAll = _redirected.All(_firstRead.ContainsKey);
+            var readsToEnd = _redirected.All(_emptied.Contains);
             var verdict = _redirected.Count == 0 ? _mayCapture ? Verdict.NotJudged : Verdict.NotApplicable
                 : problems.Count > 0 ? Verdict.Unsafe
-                : !limited || _keptInMember || (_escapes && !handlesItAll) ? Verdict.NotJudged
+                : !limited || !readsToEnd || _programs.Count > 1 || _keptInMember || (_escapes && !handlesItAll) ? Verdict.NotJudged
                 : Verdict.Safe;
             var line = start.GetLocation().GetLineSpan();
             return new ProcessSite(line.Path, line.StartLinePosition.Line + 1, Display(body), verdict, problems);
@@ -157,7 +166,7 @@ internal static class ProcessRule
                     }
                     else if (initial is InvocationExpressionSyntax read && ReadBy(read) is { } started && Symbol(read) is IMethodSymbol { Name: var name } && name.EndsWith("Async", StringComparison.Ordinal))
                     {
-                        _readTasks[local] = started;
+                        _readTasks[local] = new ReadTask(started, LimitOf(read), ReadsToEnd(read), ProgramOf(read));
                     }
 
                     break;
@@ -197,19 +206,19 @@ internal static class ProcessRule
 
             if (_readTasks.TryGetValue(symbol, out var task))
             {
-                if (BlocksOn(name, Limit.None) is { } limit)
+                if (BlocksOn(name, task.Limit) is { } limit)
                 {
-                    AddRead(name, limit, task);
+                    AddRead(name, limit, task.Stream, task.ToEnd, task.Program);
                 }
             }
             else if (_streamLocals.TryGetValue(symbol, out var stream))
             {
-                _firstRead.TryAdd(stream, name);
+                NoteRead(stream, name, !InSingleRead(name));
             }
             else if (StreamOf(symbol) is { } direct && !name.Ancestors().TakeWhile(a => a is ExpressionSyntax or EqualsValueClauseSyntax).OfType<EqualsValueClauseSyntax>()
                          .Any(e => StreamOf(e.Value) is not null))
             {
-                _firstRead.TryAdd(direct, name);
+                NoteRead(direct, name, !InSingleRead(name));
             }
         }
 
@@ -219,22 +228,27 @@ internal static class ProcessRule
             _killedAlongside |= method.Name.StartsWith("Kill", StringComparison.Ordinal)
                 && call.Expression is MemberAccessExpressionSyntax { Expression: var killed } && IsProcess(killed) && RunsAlongside(call);
 
+            if ((Is(method, process) || ReadBy(call) is not null) && ProgramOf(call) is { } program)
+            {
+                _programs.Add(program);
+            }
+
             if (Is(method, process))
             {
                 switch (method.Name)
                 {
                     case "BeginOutputReadLine":
-                        _firstRead.TryAdd("Output", call);
+                        NoteRead("Output", call, true);
                         break;
                     case "BeginErrorReadLine":
-                        _firstRead.TryAdd("Error", call);
+                        NoteRead("Error", call, true);
                         break;
                     case "WaitForExit" when !RunsAlongside(call):
-                        _blocks.Add(new Block(call, LimitOf(call), IsRead: false, null));
+                        _blocks.Add(new Block(call, LimitOf(call), IsRead: false, null, Program: ProgramOf(call)));
                         break;
                     case "WaitForExitAsync" when !RunsAlongside(call):
                         // A wait that is not awaited here may be raced against a timer, which this does not follow.
-                        _blocks.Add(new Block(call, BlocksOn(call, LimitOf(call)) ?? Limit.Elsewhere, IsRead: false, null));
+                        _blocks.Add(new Block(call, BlocksOn(call, LimitOf(call)) ?? Limit.Elsewhere, IsRead: false, null, Program: ProgramOf(call)));
                         break;
                 }
             }
@@ -243,13 +257,13 @@ internal static class ProcessRule
                 var async = method.Name.EndsWith("Async", StringComparison.Ordinal);
                 if ((async ? BlocksOn(call, LimitOf(call)) : Limit.None) is { } limit)
                 {
-                    AddRead(call, limit, stream);
+                    AddRead(call, limit, stream, ReadsToEnd(call), ProgramOf(call));
                 }
             }
             else if (method is { Name: "WhenAll" or "WaitAll", ContainingType.Name: "Task" }
                      && call.ArgumentList.DescendantNodes().OfType<SimpleNameSyntax>().Any(n => Symbol(n) is { } s && _readTasks.ContainsKey(s)))
             {
-                var ends = method.Name == "WhenAll" ? BlocksOn(call, Limit.None)
+                var ends = method.Name == "WhenAll" ? BlocksOn(call, LimitOfAll(call))
                     : call.ArgumentList.Arguments.Select(a => LimitOf(a.Expression)).FirstOrDefault(l => l is not null) ?? Limit.None;
                 if (ends is { } limit)
                 {
@@ -258,16 +272,88 @@ internal static class ProcessRule
             }
         }
 
-        private void AddRead(SyntaxNode node, Limit limit, string? stream)
+        /// <summary>When every read and wait that is waited for together has a limit, so has the whole.</summary>
+        private Limit LimitOfAll(InvocationExpressionSyntax whenAll)
+        {
+            var parts = whenAll.ArgumentList.DescendantNodes().Select(Limit? (n) => n switch
+            {
+                SimpleNameSyntax name when Symbol(name) is { } s && _readTasks.TryGetValue(s, out var task) => task.Limit,
+                InvocationExpressionSyntax call when NameOf(call) == "WaitForExitAsync" || ReadBy(call) is not null => LimitOf(call),
+                _ => null,
+            }).OfType<Limit>().ToList();
+            return parts.Contains(Limit.None) ? Limit.None : parts.Contains(Limit.Elsewhere) ? Limit.Elsewhere : Limit.Set;
+        }
+
+        private void NoteRead(string stream, SyntaxNode node, bool toEnd)
+        {
+            _firstRead.TryAdd(stream, node);
+            if (!_reads.TryGetValue(stream, out var reads))
+            {
+                _reads[stream] = reads = [];
+            }
+
+            reads.Add(node);
+            if (toEnd)
+            {
+                _emptied.Add(stream);
+            }
+        }
+
+        /// <summary>False for one line or block read outside a loop: the rest of the stream stays unread.</summary>
+        private bool ReadsToEnd(InvocationExpressionSyntax read) =>
+            NameOf(read) is not ("ReadLine" or "Read" or "ReadBlock" or "ReadLineAsync" or "ReadAsync" or "ReadBlockAsync")
+            || read.Ancestors().TakeWhile(a => a != _body).Any(a => a is WhileStatementSyntax or DoStatementSyntax or ForStatementSyntax or CommonForEachStatementSyntax);
+
+        private bool InSingleRead(SyntaxNode name) =>
+            name.Ancestors().TakeWhile(a => a is ExpressionSyntax).OfType<InvocationExpressionSyntax>().FirstOrDefault() is { } call && ReadBy(call) is not null && !ReadsToEnd(call);
+
+        /// <summary>The variable, field or property at the start of a chain such as <c>p.StandardOutput.ReadToEnd()</c>, when it holds a program.</summary>
+        private ISymbol? ProgramOf(ExpressionSyntax expression)
+        {
+            for (var node = expression; ;)
+            {
+                if (IsProcess(node) && Symbol(node) is { } symbol and (ILocalSymbol or IParameterSymbol or IFieldSymbol or IPropertySymbol))
+                {
+                    return symbol;
+                }
+
+                switch (node)
+                {
+                    case InvocationExpressionSyntax call:
+                        node = call.Expression;
+                        break;
+                    case MemberAccessExpressionSyntax member:
+                        node = member.Expression;
+                        break;
+                    case PostfixUnaryExpressionSyntax sure:
+                        node = sure.Operand;
+                        break;
+                    case ParenthesizedExpressionSyntax parenthesized:
+                        node = parenthesized.Expression;
+                        break;
+                    default:
+                        return null;
+                }
+            }
+        }
+
+        private static bool MayBeSameProgram(Block a, Block b) =>
+            a.Program is null || b.Program is null || SymbolEqualityComparer.Default.Equals(a.Program, b.Program);
+
+        /// <summary>False when the wait is known to be for another program than the one read here.</summary>
+        private bool IsOf(Block wait, SyntaxNode read) =>
+            wait.Program is null || read is not InvocationExpressionSyntax call || ProgramOf(call) is not { } program || SymbolEqualityComparer.Default.Equals(wait.Program, program);
+
+        private void AddRead(SyntaxNode node, Limit limit, string? stream, bool toEnd = true, ISymbol? program = null)
         {
             if (stream is not null)
             {
-                _firstRead.TryAdd(stream, node);
+                NoteRead(stream, node, toEnd);
             }
 
             if (!RunsAlongside(node))
             {
-                _blocks.Add(new Block(node, limit, IsRead: true, stream));
+                _blocks.Add(new Block(node, limit, IsRead: true, stream, toEnd, program));
             }
         }
 
@@ -281,14 +367,14 @@ internal static class ProcessRule
 
             foreach (var block in _blocks.Where(b => b.Limit == Limit.None && !_killedAlongside))
             {
-                var limits = _blocks.Where(b => b.Limit != Limit.None && MayBothRun(b.Node, block.Node)).ToList();
+                var limits = _blocks.Where(b => b.Limit != Limit.None && MayBeSameProgram(b, block) && MayBothRun(b.Node, block.Node)).ToList();
                 if (limits.Any(l => l.Node.SpanStart < block.Node.SpanStart))
                 {
                     continue;
                 }
 
                 var problem = limits.Count > 0 && block.IsRead ? LimitTooLate
-                    : _blocks.Any(b => b.Limit != Limit.None) ? NoLimitOnOnePath
+                    : _blocks.Any(b => b.Limit != Limit.None && MayBeSameProgram(b, block)) ? NoLimitOnOnePath
                     : NoLimit;
                 if (!problems.Contains(problem))
                 {
@@ -306,13 +392,17 @@ internal static class ProcessRule
                         problems.Add($"It captures {name} but never reads it, so a program that prints a lot blocks both sides.");
                     }
                 }
-                else if (_blocks.Any(b => b.IsRead && b.Stream is not null && b.Stream != stream && Precedes(b.Node, read)))
+                else if (_blocks.Any(b => b.IsRead && b.ToEnd && b.Stream is not null && b.Stream != stream && Precedes(b.Node, read)))
                 {
                     problems.Add($"It reads {name} only after the other stream has ended, so a program that prints a lot there blocks both sides.");
                 }
-                else if (!_escapes && _blocks.Any(b => !b.IsRead && Precedes(b.Node, read) && (b.Node is not InvocationExpressionSyntax wait || BlocksHere(wait))))
+                else if (!_escapes && _blocks.Any(b => !b.IsRead && IsOf(b, read) && Precedes(b.Node, read) && (b.Node is not InvocationExpressionSyntax wait || BlocksHere(wait))))
                 {
                     problems.Add($"It reads {name} only after waiting for the program to end, so a program that prints a lot cannot finish.");
+                }
+                else if (!_escapes && _programs.Count <= 1 && _blocks.Any(b => !b.IsRead && SkippedBefore(_reads[stream], b.Node)))
+                {
+                    problems.Add($"On one path, it captures {name} but never reads it, so a program that prints a lot blocks both sides.");
                 }
             }
 
@@ -321,6 +411,15 @@ internal static class ProcessRule
 
         private bool Precedes(SyntaxNode first, SyntaxNode second) =>
             first.SpanStart < second.SpanStart && !RunsAlongside(second) && MayBothRun(first, second);
+
+        /// <summary>True when all these reads are inside one <c>if</c> without a matching <c>else</c>, and the wait comes after it.</summary>
+        private bool SkippedBefore(List<SyntaxNode> reads, SyntaxNode wait)
+        {
+            var choice = reads[0].Ancestors().TakeWhile(a => a != _body).OfType<IfStatementSyntax>()
+                .LastOrDefault(i => i.Statement.Span.Contains(reads[0].Span) && !i.Span.Contains(wait.Span) && i.SpanStart < wait.SpanStart);
+            return choice is not null && MayBothRun(choice, wait) && reads.All(r => choice.Statement.Span.Contains(r.Span))
+                && !(choice.Else is null && AlwaysLeaves(choice.Statement));
+        }
 
         /// <summary>False when the two are on different branches, or the first is on a branch that always leaves the method before the second.</summary>
         private bool MayBothRun(SyntaxNode a, SyntaxNode b)
@@ -420,9 +519,27 @@ internal static class ProcessRule
 
             return type is { SpecialType: SpecialType.System_Int32 } or { Name: "TimeSpan" }
                 ? model.GetConstantValue(argument, cancellationToken) is { Value: -1 } || symbol?.Name == "InfiniteTimeSpan" ? Limit.None
-                    : symbol is IParameterSymbol { HasExplicitDefaultValue: true, ExplicitDefaultValue: -1 } ? Limit.Elsewhere
+                    : symbol is IParameterSymbol { HasExplicitDefaultValue: true, ExplicitDefaultValue: -1 } || IsSetElsewhere(symbol) ? Limit.Elsewhere
                     : Limit.Set
                 : null;
+        }
+
+        /// <summary>A field or property that is given no value where it is declared, or one that means "never".</summary>
+        private bool IsSetElsewhere(ISymbol? symbol)
+        {
+            if (symbol is not (IFieldSymbol { HasConstantValue: false } or IPropertySymbol) || symbol.ContainingNamespace?.Name == "System")
+            {
+                return false;
+            }
+
+            SyntaxNode? value = symbol.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken) switch
+            {
+                VariableDeclaratorSyntax field => field.Initializer?.Value,
+                PropertyDeclarationSyntax property => property.Initializer?.Value ?? property.ExpressionBody?.Expression,
+                _ => null,
+            };
+            return value is null || value.DescendantNodesAndSelf().Any(n => n is PrefixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.UnaryMinusExpression }
+                or IdentifierNameSyntax { Identifier.ValueText: "Infinite" or "InfiniteTimeSpan" });
         }
 
         private bool SetsTimer(SyntaxNode node) => node switch

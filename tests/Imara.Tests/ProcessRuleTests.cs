@@ -25,6 +25,7 @@ public sealed class ProcessRuleTests
             class C
             {
                 Process kept;
+                int unset; int never = -1; readonly int five = 5000; static readonly TimeSpan Minute = TimeSpan.FromMinutes(1);
                 static void Use(Process p) { }
                 async Task<{{returns}}> M(CancellationToken token, bool capture = true, int longest = Timeout.Infinite)
                 {
@@ -207,6 +208,69 @@ public sealed class ProcessRuleTests
     [Fact]
     public void Output_that_is_only_sometimes_captured_is_not_judged() =>
         Assert.Equal(Verdict.NotJudged, Site("using var p = Process.Start(info); p.WaitForExit(); return null;", "RedirectStandardOutput = capture").Verdict);
+
+    [Fact]
+    public void Reads_that_were_started_with_a_limit_end_with_it()
+    {
+        const string Start = "using var p = Process.Start(info); using var cts = new CancellationTokenSource(); cts.CancelAfter(5000);";
+        Assert.Equal(Verdict.Safe, Site(Start + """
+            var o = p.StandardOutput.ReadToEndAsync(cts.Token); var e = p.StandardError.ReadToEndAsync(cts.Token);
+            await Task.WhenAll(o, e, p.WaitForExitAsync(cts.Token)).ConfigureAwait(false);
+            return await o + await e;
+            """).Verdict);
+        // One read without the token is enough to wait for good.
+        Assert.Equal(Verdict.Unsafe, Site(Start + """
+            var o = p.StandardOutput.ReadToEndAsync(cts.Token); var e = p.StandardError.ReadToEndAsync();
+            await Task.WhenAll(o, e, p.WaitForExitAsync(cts.Token));
+            return await o + await e;
+            """).Verdict);
+    }
+
+    [Theory]
+    [InlineData("five", true)]
+    [InlineData("Minute", true)]
+    [InlineData("unset", false)]
+    [InlineData("never", false)]
+    public void A_limit_kept_in_a_field_counts_only_when_its_value_is_known(string limit, bool known) =>
+        Assert.Equal(known ? Verdict.Safe : Verdict.NotJudged, Site($"using var p = Process.Start(info); p.BeginOutputReadLine(); p.BeginErrorReadLine(); if (!p.WaitForExit({limit})) p.Kill(); return null;").Verdict);
+
+    [Fact]
+    public void Output_that_is_only_sometimes_read_is_reported()
+    {
+        var site = Site("using var p = Process.Start(info); if (capture) { p.BeginOutputReadLine(); p.BeginErrorReadLine(); } if (!p.WaitForExit(5000)) p.Kill(); return null;");
+        Assert.Equal(Verdict.Unsafe, site.Verdict);
+        Assert.All(site.Problems, p => Assert.StartsWith("On one path, it captures", p, StringComparison.Ordinal));
+        Assert.Equal(2, site.Problems.Count);
+        Assert.Equal(Verdict.Safe, Site("using var p = Process.Start(info); if (capture) { p.BeginOutputReadLine(); } else { p.StandardOutput.ReadToEndAsync(); } p.BeginErrorReadLine(); if (!p.WaitForExit(5000)) p.Kill(); return null;").Verdict);
+    }
+
+    [Fact]
+    public void Two_programs_in_one_method_are_not_mixed_up()
+    {
+        // The second program's output is never read, which the first one's reads must not hide.
+        Assert.Equal(Verdict.NotJudged, Site("""
+            using var other = Process.Start(info); using var p = Process.Start(info);
+            p.BeginOutputReadLine(); p.BeginErrorReadLine();
+            if (!p.WaitForExit(5000)) p.Kill();
+            if (!other.WaitForExit(5000)) other.Kill();
+            return null;
+            """).Verdict);
+        // A limit on one program does not limit the other.
+        foreach (var read in new[] { "using var p = Process.Start(info); return p.StandardOutput.ReadToEnd();", "if (capture) { var p = Process.Start(info); p.StandardOutput.ReadToEnd(); } other.WaitForExit(5000); return null;" })
+        {
+            var site = Site("using var other = Process.Start(\"x\"); other.WaitForExit(5000); " + read, "RedirectStandardOutput = true");
+            Assert.Equal("Nothing limits how long it waits, so a stuck program blocks it for good.", Assert.Single(site.Problems));
+        }
+    }
+
+    [Fact]
+    public void Reading_one_line_is_neither_reading_to_the_end_nor_emptying_the_stream() =>
+        Assert.Equal(Verdict.NotJudged, Site("""
+            var p = Process.Start(info);
+            var ready = p.StandardOutput.ReadLineAsync();
+            if (!ready.Wait(5000)) { p.Kill(); throw new Exception(p.StandardError.ReadToEnd()); }
+            return new Lazy<Process>(p);
+            """).Verdict);
 
     [Fact]
     public void Each_local_function_is_its_own_method_and_same_named_types_do_not_count()

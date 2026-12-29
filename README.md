@@ -25,8 +25,9 @@ Exit codes: **0** no problems, **1** problems found, **2** some code could not b
 
 - C# only, and one check so far.
 - It reads one method at a time. If the program or its time limit is up to other code, the method is listed as "not judged".
-- On six open-source projects it had not seen, 8 of its 9 "unsafe" verdicts were right and both "safe" ones were wrong. Those mistakes are fixed, but it has not been tried on new code since: see `diagnostics/field-test.md`.
-- If one method starts several programs, they are judged together.
+- On 12 open-source projects it had not seen, 68 of its 72 "unsafe" verdicts and 24 of its 27 "safe" ones were right. Those mistakes are fixed, but the fixed rule has not met new code yet: see `diagnostics/field-test.md`.
+- A method that handles several programs is never called safe.
+- It does not check for a program that stops reading its input.
 
 ## CodeGraph
 

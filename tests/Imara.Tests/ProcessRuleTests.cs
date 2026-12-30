@@ -8,7 +8,7 @@ namespace Imara.Tests;
 
 public sealed class ProcessRuleTests
 {
-    private const string Both = "RedirectStandardOutput = true, RedirectStandardError = true";
+    internal const string Both = "RedirectStandardOutput = true, RedirectStandardError = true";
 
     private static readonly MetadataReference[] Framework = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
         .Split(Path.PathSeparator).Where(p => Path.GetFileName(p).StartsWith("System.", StringComparison.Ordinal))
@@ -19,7 +19,7 @@ public sealed class ProcessRuleTests
         references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 
     /// <summary>The one site in a method with this body. The code must compile, or a test could pass on names that did not resolve.</summary>
-    private static ProcessSite Site(string body, string redirects = Both, string returns = "object")
+    internal static ProcessSite Site(string body, string redirects = Both, string returns = "object")
     {
         var compilation = Compile($$"""
             class C

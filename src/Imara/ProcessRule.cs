@@ -19,7 +19,8 @@ internal enum Verdict
 }
 
 /// <summary>One method that starts a program, and what is wrong with how it does so.</summary>
-internal sealed record ProcessSite(string File, int Line, string Method, Verdict Verdict, IReadOnlyList<string> Problems);
+/// <param name="Reason">Why it is not judged; null for every other verdict.</param>
+internal sealed record ProcessSite(string File, int Line, string Method, Verdict Verdict, IReadOnlyList<string> Problems, string? Reason = null);
 
 /// <summary>
 /// Finds the methods that start a program and capture its output, and checks the two things such copies tend to
@@ -27,10 +28,11 @@ internal sealed record ProcessSite(string File, int Line, string Method, Verdict
 /// goes by the order of the source text, apart from branches that cannot both run and lambdas that run alongside; it
 /// does not follow a process into other methods, and a method that handles several programs is never called safe.
 /// </summary>
-internal static class ProcessRule
+internal static partial class ProcessRule
 {
     private const string LimitTooLate = "The time limit starts only after all output has been read, so a stuck program is never stopped.";
     private const string NoLimit = "Nothing limits how long it waits, so a stuck program blocks it for good.";
+    private const string LimitNotUsed = "When its time limit runs out, it does not stop the program, but goes on to wait for it without a limit.";
     private const string NoLimitOnOnePath = "On one path, nothing limits how long it waits, so a stuck program blocks it for good.";
 
     /// <summary>Null when the compilation has no <c>System.Diagnostics.Process</c>: its references did not load, so silence would mean nothing.</summary>
@@ -43,9 +45,11 @@ internal static class ProcessRule
             return null;
         }
 
-        var sites = new List<ProcessSite>();
-        foreach (var tree in compilation.SyntaxTrees)
+        return [.. compilation.SyntaxTrees.AsParallel().AsOrdered().WithCancellation(cancellationToken).SelectMany(InTree)];
+
+        List<ProcessSite> InTree(SyntaxTree tree)
         {
+            var sites = new List<ProcessSite>();
             var root = tree.GetRoot(cancellationToken);
             var model = compilation.GetSemanticModel(tree);
             var starts = root.DescendantNodes().OfType<InvocationExpressionSyntax>()
@@ -54,9 +58,9 @@ internal static class ProcessRule
             {
                 sites.Add(new Reader(model, process, startInfo, cancellationToken).Read(group.Key, group.First()));
             }
-        }
 
-        return sites;
+            return sites;
+        }
     }
 
     private static string? NameOf(InvocationExpressionSyntax call) => call.Expression switch
@@ -91,12 +95,13 @@ internal static class ProcessRule
     /// <summary>A point where the method stops until the program ends (<see cref="Stream"/> is null) or a stream does.</summary>
     /// <param name="ToEnd">False for a read of a single line or block, which does not wait for the stream to end.</param>
     /// <param name="Program">The variable that holds the program, when the call names it.</param>
-    private sealed record Block(SyntaxNode Node, Limit Limit, bool IsRead, string? Stream, bool ToEnd = true, ISymbol? Program = null);
+    /// <param name="Waits">False when the wait is only started here, and it is not clear what waits for it.</param>
+    private sealed record Block(SyntaxNode Node, Limit Limit, bool IsRead, string? Stream, bool ToEnd = true, ISymbol? Program = null, bool Waits = true);
 
     /// <summary>A read that was started and kept as a task.</summary>
     private sealed record ReadTask(string Stream, Limit Limit, bool ToEnd, ISymbol? Program);
 
-    private sealed class Reader(SemanticModel model, INamedTypeSymbol process, INamedTypeSymbol startInfo, CancellationToken cancellationToken)
+    private sealed partial class Reader(SemanticModel model, INamedTypeSymbol process, INamedTypeSymbol startInfo, CancellationToken cancellationToken)
     {
         private static readonly string[] Streams = ["Output", "Error"];
 
@@ -110,7 +115,9 @@ internal static class ProcessRule
         private readonly HashSet<ISymbol> _programs = new(SymbolEqualityComparer.Default);
         private SyntaxNode _body = null!;
         private SyntaxNode _start = null!;
-        private bool _setsTimer;
+        private bool _writesInput;
+        private bool _unclear;
+        private bool _callerDecides;
         private bool _escapes;
         private bool _keptInMember;
         private bool _mayCapture;
@@ -120,23 +127,33 @@ internal static class ProcessRule
         {
             (_body, _start) = (body, start);
             var nodes = body.DescendantNodes(child => child == body || !IsBody(child)).ToList();
-            _setsTimer = nodes.Any(SetsTimer);
             foreach (var node in nodes)
             {
                 Visit(node);
             }
 
             var problems = Problems();
-            var limited = _blocks.Any(b => b.Limit == Limit.Set);
-            var handlesItAll = _redirected.All(_firstRead.ContainsKey);
-            var readsToEnd = _redirected.All(_emptied.Contains);
-            var verdict = _redirected.Count == 0 ? _mayCapture ? Verdict.NotJudged : Verdict.NotApplicable
+            var reason = problems.Count > 0 ? null : WhyNotJudged();
+            var verdict = _redirected.Count == 0 && !_mayCapture ? Verdict.NotApplicable
                 : problems.Count > 0 ? Verdict.Unsafe
-                : !limited || !readsToEnd || _programs.Count > 1 || _keptInMember || (_escapes && !handlesItAll) ? Verdict.NotJudged
+                : reason is not null ? Verdict.NotJudged
                 : Verdict.Safe;
             var line = start.GetLocation().GetLineSpan();
-            return new ProcessSite(line.Path, line.StartLinePosition.Line + 1, Display(body), verdict, problems);
+            return new ProcessSite(line.Path, line.StartLinePosition.Line + 1, Display(body), verdict, problems, verdict == Verdict.NotJudged ? reason : null);
         }
+
+        private string? WhyNotJudged() =>
+            _redirected.Count == 0 ? "Whether it captures the output is decided elsewhere."
+            : _keptInMember ? "The program is kept in a field, so other methods read or stop it."
+            : _programs.Count > 1 ? "It runs several programs."
+            : _escapes && !_redirected.All(_firstRead.ContainsKey) ? "The program is handed to other code."
+            : _killedAlongside && !_blocks.Any(b => b.Limit == Limit.Set) ? "Something that runs alongside stops the program, which this check does not follow."
+            : _unclear ? "It is not clear what happens when the time limit runs out."
+            : _callerDecides ? "The caller decides when it stops waiting."
+            : !_blocks.Any(b => b.Limit == Limit.Set) ? _blocks.Count == 0 ? "Nothing here waits for the program." : "It is not clear what ends the wait."
+            : !_redirected.All(_emptied.Contains) ? "It stops reading before the output ends."
+            : _writesInput ? "It writes input with no time limit, which can block if the program does not read it."
+            : null;
 
         private void Visit(SyntaxNode node)
         {
@@ -225,8 +242,8 @@ internal static class ProcessRule
         private void Visit(InvocationExpressionSyntax call, IMethodSymbol method)
         {
             // A timer, watchdog or cancelled token that kills the program: a limit, but not one this can check.
-            _killedAlongside |= method.Name.StartsWith("Kill", StringComparison.Ordinal)
-                && call.Expression is MemberAccessExpressionSyntax { Expression: var killed } && IsProcess(killed) && RunsAlongside(call);
+            _killedAlongside |= IsKill(call) && RunsAlongside(call);
+            _writesInput |= WritesInputUnlimited(call);
 
             if ((Is(method, process) || ReadBy(call) is not null) && ProgramOf(call) is { } program)
             {
@@ -246,9 +263,13 @@ internal static class ProcessRule
                     case "WaitForExit" when !RunsAlongside(call):
                         _blocks.Add(new Block(call, LimitOf(call), IsRead: false, null, Program: ProgramOf(call)));
                         break;
+                    case "WaitForExit" when TaskAround(call) is { } run && BlocksOn(run, Limit.None) is { } limit:
+                        _blocks.Add(new Block(run, limit, IsRead: false, null, Program: ProgramOf(call)));
+                        break;
                     case "WaitForExitAsync" when !RunsAlongside(call):
                         // A wait that is not awaited here may be raced against a timer, which this does not follow.
-                        _blocks.Add(new Block(call, BlocksOn(call, LimitOf(call)) ?? Limit.Elsewhere, IsRead: false, null, Program: ProgramOf(call)));
+                        var ends = BlocksOn(call, LimitOf(call));
+                        _blocks.Add(new Block(call, ends ?? Limit.Elsewhere, IsRead: false, null, Program: ProgramOf(call), Waits: ends is not null));
                         break;
                 }
             }
@@ -264,7 +285,7 @@ internal static class ProcessRule
                      && call.ArgumentList.DescendantNodes().OfType<SimpleNameSyntax>().Any(n => Symbol(n) is { } s && _readTasks.ContainsKey(s)))
             {
                 var ends = method.Name == "WhenAll" ? BlocksOn(call, LimitOfAll(call))
-                    : call.ArgumentList.Arguments.Select(a => LimitOf(a.Expression)).FirstOrDefault(l => l is not null) ?? Limit.None;
+                    : call.ArgumentList.Arguments.Select(a => LimitOf(a.Expression)).FirstOrDefault(l => l is not null) ?? LimitOfAll(call);
                 if (ends is { } limit)
                 {
                     AddRead(call, limit, null);
@@ -365,15 +386,32 @@ internal static class ProcessRule
                 return problems;
             }
 
-            foreach (var block in _blocks.Where(b => b.Limit == Limit.None && !_killedAlongside))
+            foreach (var block in _blocks.Where(b => b.Limit != Limit.Set && b.Waits && !_killedAlongside))
             {
                 var limits = _blocks.Where(b => b.Limit != Limit.None && MayBeSameProgram(b, block) && MayBothRun(b.Node, block.Node)).ToList();
-                if (limits.Any(l => l.Node.SpanStart < block.Node.SpanStart))
+                var expiries = limits.Where(l => l.Waits && l.Limit == Limit.Set && l.Node.SpanStart < block.Node.SpanStart).Select(l => WhenItRunsOut(EndOf(l.Node), block.Node)).ToList();
+                if (expiries.Contains(Expiry.Ends))
                 {
                     continue;
                 }
 
-                var problem = limits.Count > 0 && block.IsRead ? LimitTooLate
+                if (block.Limit == Limit.Elsewhere)
+                {
+                    _callerDecides = true;
+                    continue;
+                }
+
+                // Before anything that this method limits, a caller may still end the wait.
+                var others = limits.Where(l => l.Limit == Limit.Elsewhere && l.Node.SpanStart < block.Node.SpanStart).Select(l => l.Waits ? WhenItRunsOut(EndOf(l.Node), block.Node) : Expiry.Unknown).ToList();
+                if (expiries.Contains(Expiry.Unknown) || others.Any(o => o != Expiry.GoesOn))
+                {
+                    _unclear |= expiries.Contains(Expiry.Unknown);
+                    _callerDecides |= others.Contains(Expiry.Ends);
+                    continue;
+                }
+
+                var problem = expiries.Count + others.Count > 0 ? LimitNotUsed
+                    : limits.Count > 0 && block.IsRead ? LimitTooLate
                     : _blocks.Any(b => b.Limit != Limit.None && MayBeSameProgram(b, block)) ? NoLimitOnOnePath
                     : NoLimit;
                 if (!problems.Contains(problem))
@@ -408,6 +446,14 @@ internal static class ProcessRule
 
             return problems;
         }
+
+        /// <summary>The call that gives the answer of a limited wait: for <c>task.Wait(5000)</c>, all of it.</summary>
+        private static SyntaxNode EndOf(SyntaxNode wait) =>
+            wait.Parent is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Wait", Parent: InvocationExpressionSyntax call } member && member.Expression == wait ? call : wait;
+
+        /// <summary>The <c>Task.Run</c> whose lambda holds this call.</summary>
+        private static InvocationExpressionSyntax? TaskAround(SyntaxNode node) =>
+            node.Ancestors().OfType<AnonymousFunctionExpressionSyntax>().FirstOrDefault()?.Parent is ArgumentSyntax { Parent.Parent: InvocationExpressionSyntax run } && NameOf(run) is "Run" or "StartNew" ? run : null;
 
         private bool Precedes(SyntaxNode first, SyntaxNode second) =>
             first.SpanStart < second.SpanStart && !RunsAlongside(second) && MayBothRun(first, second);
@@ -501,9 +547,10 @@ internal static class ProcessRule
             }
         }
 
-        /// <summary>The limit a call is given: a time, or a token.</summary>
+        /// <summary>The limit a call is given: a time, or a token. The numbers given to a read are sizes.</summary>
         private Limit LimitOf(InvocationExpressionSyntax call) =>
-            call.ArgumentList.Arguments.Select(a => LimitOf(a.Expression)).FirstOrDefault(l => l is not null) ?? Limit.None;
+            call.ArgumentList.Arguments.Where(a => ReadBy(call) is null || model.GetTypeInfo(a.Expression, cancellationToken).ConvertedType?.Name == "CancellationToken")
+                .Select(a => LimitOf(a.Expression)).FirstOrDefault(l => l is not null) ?? Limit.None;
 
         /// <summary>Null when the argument is neither a time nor a token.</summary>
         private Limit? LimitOf(ExpressionSyntax argument)
@@ -512,9 +559,7 @@ internal static class ProcessRule
             var type = model.GetTypeInfo(argument, cancellationToken).ConvertedType;
             if (type?.Name == "CancellationToken")
             {
-                return argument is LiteralExpressionSyntax or DefaultExpressionSyntax || symbol is IPropertySymbol { Name: "None" } ? Limit.None
-                    : _setsTimer && symbol is not IParameterSymbol ? Limit.Set
-                    : Limit.Elsewhere;
+                return LimitOfToken(argument);
             }
 
             return type is { SpecialType: SpecialType.System_Int32 } or { Name: "TimeSpan" }
@@ -541,14 +586,6 @@ internal static class ProcessRule
             return value is null || value.DescendantNodesAndSelf().Any(n => n is PrefixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.UnaryMinusExpression }
                 or IdentifierNameSyntax { Identifier.ValueText: "Infinite" or "InfiniteTimeSpan" });
         }
-
-        private bool SetsTimer(SyntaxNode node) => node switch
-        {
-            InvocationExpressionSyntax call => NameOf(call) == "CancelAfter",
-            BaseObjectCreationExpressionSyntax { ArgumentList.Arguments.Count: > 0 } created =>
-                model.GetTypeInfo(created, cancellationToken).Type?.Name == "CancellationTokenSource",
-            _ => false,
-        };
 
         /// <summary>The stream that this call reads, when it is a read of a captured stream.</summary>
         private string? ReadBy(InvocationExpressionSyntax call) =>

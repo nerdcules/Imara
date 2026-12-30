@@ -44,3 +44,7 @@ dotnet pack src/CodeGraph.Workspaces -c Release -p:Version=0.1.1 -o <imara>/pack
 dotnet build Imara.slnx
 dotnet test --solution Imara.slnx --no-build
 ```
+
+## Licence
+
+MIT: see `LICENSE`.

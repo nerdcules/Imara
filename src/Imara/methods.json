@@ -84,6 +84,7 @@
     { "method": "System.Xml.Linq.XElement.Load", "does": "readsArgument" },
     { "method": "System.Xml.Linq.XElement.LoadAsync", "does": "readsArgument" },
     { "method": "System.Xml.Serialization.XmlSerializer.Deserialize", "does": "readsArgument" },
+    { "method": "System.Runtime.Serialization.Json.DataContractJsonSerializer.ReadObject", "does": "readsArgument" },
 
     // These capture no output.
     { "method": "System.Diagnostics.Process.Run", "does": "other", "since": ".NET 11" },

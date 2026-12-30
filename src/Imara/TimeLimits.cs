@@ -17,7 +17,8 @@ internal enum Limit
 }
 
 /// <summary>Tells what a time or a token given to a call is worth as a limit, within one method.</summary>
-internal sealed class TimeLimits(SemanticModel model, SyntaxNode body, CancellationToken cancellationToken)
+/// <param name="given">What the tokens that this method is given are worth, when the call to it is known.</param>
+internal sealed class TimeLimits(SemanticModel model, SyntaxNode body, CancellationToken cancellationToken, IReadOnlyDictionary<ISymbol, Limit>? given = null)
 {
     /// <summary>Null when the argument is neither a time nor a token.</summary>
     public Limit? Of(ExpressionSyntax argument)
@@ -72,6 +73,7 @@ internal sealed class TimeLimits(SemanticModel model, SyntaxNode body, Cancellat
         }
 
         return token is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Token", Expression: var source } && Symbol(source) is ILocalSymbol local ? OfSource(local, depth)
+            : symbol is IParameterSymbol && given is not null && given.TryGetValue(symbol, out var limit) ? limit
             : symbol is ILocalSymbol && InitialValue(symbol) is { } initial ? OfToken(initial, depth + 1)
             : Limit.Elsewhere;
     }
@@ -86,9 +88,14 @@ internal sealed class TimeLimits(SemanticModel model, SyntaxNode body, Cancellat
             _ => false,
         };
         var declared = source.DeclaringSyntaxReferences.FirstOrDefault()?.Span ?? default;
-        return isSet || body.DescendantNodes().OfType<InvocationExpressionSyntax>().Any(c => c.Expression is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "CancelAfter", Expression: var timed }
-                && SymbolEqualityComparer.Default.Equals(Symbol(timed), source)
-                && c.ArgumentList.Arguments.Select(a => Of(a.Expression)).FirstOrDefault(l => l is not null) == Limit.Set && !c.Ancestors().OfType<IfStatementSyntax>().Any(i => !i.Span.Contains(declared)))
+        var timers = body.DescendantNodes().OfType<InvocationExpressionSyntax>()
+            .Where(c => c.Expression is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "CancelAfter", Expression: var timed } && SymbolEqualityComparer.Default.Equals(Symbol(timed), source))
+            .Select(c => (Call: c, Limit: c.ArgumentList.Arguments.Select(a => Of(a.Expression)).FirstOrDefault(l => l is not null)))
+            .ToList();
+
+        // A timer that is switched off somewhere may be off when it is needed.
+        return !timers.Any(t => t.Limit == Limit.None)
+            && (isSet || timers.Any(t => t.Limit == Limit.Set && !t.Call.Ancestors().OfType<IfStatementSyntax>().Any(i => !i.Span.Contains(declared))))
             ? Limit.Set : Limit.Elsewhere;
     }
 

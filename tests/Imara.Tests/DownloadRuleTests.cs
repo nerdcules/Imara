@@ -16,11 +16,21 @@ public sealed class DownloadRuleTests
     {
         var compilation = CSharpCompilation.Create("t", [CSharpSyntaxTree.ParseText($$"""
             using System; using System.IO; using System.Net.Http; using System.Net.Http.Json; using System.Text.Json; using System.Threading; using System.Threading.Tasks;
+            class Limited(Stream inner) : MemoryStream { public override int Read(byte[] b, int o, int n) => inner.ReadAsync(b, o, n).WaitAsync(TimeSpan.FromSeconds(5)).Result; }
             class C
             {
+                static Stream Wrap(Stream s) => new Limited(s);
                 static readonly HttpClient http = new() { Timeout = TimeSpan.FromSeconds(5) };
                 HttpResponseMessage kept;
-                static Task Use(Stream s) => Task.CompletedTask;
+                protected virtual Task Use(Stream s) => Task.CompletedTask;
+                static async Task<byte[]> All(Stream s, CancellationToken t = default) { var m = new MemoryStream(); await s.CopyToAsync(m, t); return m.ToArray(); }
+                static Task<byte[]> Through(HttpResponseMessage r, CancellationToken t) => All(r.Content.ReadAsStream(), t);
+                static async Task<byte[]> Own(Stream s) { using var c = new CancellationTokenSource(500); return await All(s, c.Token); }
+                static HttpResponseMessage Good(HttpResponseMessage r) { r.EnsureSuccessStatusCode(); return r; }
+                static void Note(HttpResponseMessage r) => Console.WriteLine(r.StatusCode);
+                static async Task Again(Stream s, int n) { if (n > 0) await Again(s, n - 1); else await s.ReadAsync(new byte[9]); }
+                static int Sync(Stream s) => s.ReadByte();
+                Task Keep(HttpResponseMessage r) { kept = r; return Task.CompletedTask; }
                 static Task<T> Retry<T>(Func<Task<T>> what) => what();
                 async Task<object> M(string url, CancellationToken token)
                 {
@@ -76,7 +86,10 @@ public sealed class DownloadRuleTests
 
     [Theory]
     [InlineData(Open + "await s.CopyToAsync(Stream.Null, token); return null;", "The caller decides")]
+    [InlineData(Timed + Open + "cts.CancelAfter(Timeout.InfiniteTimeSpan); await s.CopyToAsync(Stream.Null, cts.Token); return null;", "The caller decides")]
     [InlineData(Get + "return r;", "handed to other code")]
+    [InlineData(Open + "using var own = new Limited(s); own.CopyTo(Stream.Null); return null;", "handed to other code")]
+    [InlineData(Open + "Wrap(s).CopyTo(Stream.Null); return null;", "handed to other code")]
     [InlineData(Get + "kept = r; return null;", "handed to other code")]
     [InlineData(Open + "await Use(s); return null;", "handed to other code")]
     [InlineData("return http.GetStreamAsync(url);", "handed to other code")]
@@ -95,9 +108,44 @@ public sealed class DownloadRuleTests
     [InlineData("return await http.GetStringAsync(url);")]
     public void The_clients_time_limit_covers_an_answer_that_is_read_at_once(string body) => Assert.Empty(Check(body));
 
+    [Theory]
+    [InlineData(Open + "return await All(s);", "Unsafe")]
+    [InlineData(Open + "return await All(s, cts.Token);", "Safe")]
+    [InlineData(Open + "return await All(s, token);", "NotJudged")]
+    [InlineData(Open + "return await All(t: cts.Token, s: s);", "Safe")]
+    [InlineData(Open + "return await All(s).WaitAsync(TimeSpan.FromSeconds(5));", "Safe")]
+    [InlineData(Open + "return await All(s, token).WaitAsync(TimeSpan.FromSeconds(5));", "Safe")]
+    [InlineData(Open + "return await Own(s);", "Safe")]
+    [InlineData(Open + "return Sync(s);", "Unsafe")]
+    [InlineData(Open + "await Again(s, 3); return null;", "Unsafe")]
+    [InlineData(Get + "return await Through(r, cts.Token);", "Safe")]
+    [InlineData(Get + "return await Through(r, default);", "Unsafe")]
+    [InlineData(Get + "return await Good(r).Content.ReadAsStringAsync();", "Unsafe")]
+    [InlineData(Get + "var g = Good(r); return await g.Content.ReadAsStringAsync(cts.Token);", "Safe")]
+    [InlineData(Get + "Note(r); return await r.Content.ReadAsStringAsync(cts.Token);", "Safe")]
+    [InlineData(Get + "Note(r); return null;", "NotApplicable")]
+    [InlineData(Get + "await Keep(r); return null;", "NotJudged")]
+    [InlineData(Get + "return await Local(r); async Task<string> Local(HttpResponseMessage x) => await x.Content.ReadAsStringAsync();", "Unsafe")]
+    public void It_follows_the_answer_into_methods_of_the_same_project(string body, string verdict) => Assert.Equal(verdict, Assert.Single(Check(Timed + body)).Verdict.ToString());
+
     [Fact]
     public void Looking_only_at_the_headers_is_not_a_download() =>
         Assert.Equal(Verdict.NotApplicable, Assert.Single(Check(Get + "return r.Content.Headers.ContentLength;")).Verdict);
+
+    [Fact]
+    public async Task Generated_files_are_left_out_and_counted()
+    {
+        const string code = "class C { static async System.Threading.Tasks.Task M(System.Net.Http.HttpClient h) { using var s = await h.GetStreamAsync(\"u\"); s.CopyTo(System.IO.Stream.Null); } }";
+        using var workspace = new AdhocWorkspace();
+        var project = workspace.AddProject("p", LanguageNames.CSharp).WithCompilationOptions(new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)).WithMetadataReferences(ProcessRuleTests.Framework)
+            .AddDocument("a.cs", code, filePath: "/r/a.cs").Project
+            .AddDocument("b.cs", "//----\n// <auto-generated>\n//----\n" + code.Replace("class C", "class D"), filePath: "/r/b.cs").Project;
+        var result = await CheckCommand.CheckAsync([project], false, TestContext.Current.CancellationToken);
+        Assert.Equal("/r/a.cs", Assert.Single(result.Unsafe).File);
+        Assert.Equal(1, result.GeneratedSkipped);
+        Assert.Null(result.Suggested); // that is for programs
+        Assert.Contains("Left out 1 method(s)", CheckCommand.ToText(result, "/r"));
+    }
 
     [Fact]
     public void Downloads_get_a_section_of_their_own_in_the_text()

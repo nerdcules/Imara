@@ -72,6 +72,12 @@ internal sealed class TimeLimits(SemanticModel model, SyntaxNode body, Cancellat
             return Limit.Elsewhere;
         }
 
+        // token = timeout.Token;
+        if (symbol is IParameterSymbol or ILocalSymbol && AssignedTo(symbol) is { Count: > 0 } assigned)
+        {
+            return assigned.All(a => OfToken(a, depth + 1) == Limit.Set) && (symbol is IParameterSymbol || InitialValue(symbol) is not { } first || OfToken(first, depth + 1) == Limit.Set) ? Limit.Set : Limit.Elsewhere;
+        }
+
         return token is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Token", Expression: var source } && Symbol(source) is ILocalSymbol local ? OfSource(local, depth)
             : symbol is IParameterSymbol && given is not null && given.TryGetValue(symbol, out var limit) ? limit
             : symbol is ILocalSymbol && InitialValue(symbol) is { } initial ? OfToken(initial, depth + 1)
@@ -98,6 +104,9 @@ internal sealed class TimeLimits(SemanticModel model, SyntaxNode body, Cancellat
             && (isSet || timers.Any(t => t.Limit == Limit.Set && !t.Call.Ancestors().OfType<IfStatementSyntax>().Any(i => !i.Span.Contains(declared))))
             ? Limit.Set : Limit.Elsewhere;
     }
+
+    private List<ExpressionSyntax> AssignedTo(ISymbol variable) =>
+        [.. body.DescendantNodes().OfType<AssignmentExpressionSyntax>().Where(a => SymbolEqualityComparer.Default.Equals(Symbol(a.Left), variable)).Select(a => a.Right)];
 
     public ExpressionSyntax? InitialValue(ISymbol local) =>
         (local.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken) as VariableDeclaratorSyntax)?.Initializer?.Value;

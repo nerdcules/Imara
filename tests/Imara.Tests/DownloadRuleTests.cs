@@ -17,6 +17,7 @@ public sealed class DownloadRuleTests
         var compilation = CSharpCompilation.Create("t", [CSharpSyntaxTree.ParseText($$"""
             using System; using System.IO; using System.Net.Http; using System.Net.Http.Json; using System.Text.Json; using System.Threading; using System.Threading.Tasks;
             class Limited(Stream inner) : MemoryStream { public override int Read(byte[] b, int o, int n) => inner.ReadAsync(b, o, n).WaitAsync(TimeSpan.FromSeconds(5)).Result; }
+            class Counted(Stream inner) : MemoryStream { long n; public override int Read(byte[] b, int o, int c) { var got = inner.Read(b, o, c); n += got; Check(); return got; } void Check() { if (n > 99) throw new IOException(); } }
             class C
             {
                 static Stream Wrap(Stream s) => new Limited(s);
@@ -80,6 +81,8 @@ public sealed class DownloadRuleTests
     [InlineData(Open + "using var q = new StreamReader(s); return await q.ReadLineAsync(cts.Token);")]
     [InlineData(Open + "return await JsonSerializer.DeserializeAsync<object>(s, cancellationToken: cts.Token);")]
     [InlineData(Open + "await foreach (var x in JsonSerializer.DeserializeAsyncEnumerable<object>(s).WithCancellation(cts.Token)) { } return null;")]
+    [InlineData(Open + "token = cts.Token; await s.CopyToAsync(Stream.Null, token); return null;")]
+    [InlineData("using var c = new HttpClient { Timeout = Timeout.InfiniteTimeSpan }; using var s = await c.GetStreamAsync(url); await s.CopyToAsync(Stream.Null, cts.Token); return null;")]
     [InlineData(Get + "await r.Content.LoadIntoBufferAsync(cts.Token); return await r.Content.ReadAsStringAsync();")]
     [InlineData(Open + "using var both = CancellationTokenSource.CreateLinkedTokenSource(token); both.CancelAfter(5000); await s.CopyToAsync(Stream.Null, both.Token); return null;")]
     public void A_limit_on_the_read_makes_it_safe(string body) => Assert.Equal(Verdict.Safe, Assert.Single(Check(Timed + body)).Verdict);
@@ -89,11 +92,14 @@ public sealed class DownloadRuleTests
     [InlineData(Timed + Open + "cts.CancelAfter(Timeout.InfiniteTimeSpan); await s.CopyToAsync(Stream.Null, cts.Token); return null;", "The caller decides")]
     [InlineData(Get + "return r;", "handed to other code")]
     [InlineData(Open + "using var own = new Limited(s); own.CopyTo(Stream.Null); return null;", "handed to other code")]
+    [InlineData(Timed + Open + "using var own = new Counted(s); await own.CopyToAsync(Stream.Null, cts.Token); return null;", "handed to other code")]
     [InlineData(Open + "Wrap(s).CopyTo(Stream.Null); return null;", "handed to other code")]
     [InlineData(Get + "kept = r; return null;", "handed to other code")]
     [InlineData(Open + "await Use(s); return null;", "handed to other code")]
     [InlineData("return http.GetStreamAsync(url);", "handed to other code")]
     [InlineData(Get + "token.Register(() => r.Dispose()); return await r.Content.ReadAsStringAsync();", "alongside")]
+    [InlineData("using var c = new HttpClient { Timeout = Timeout.InfiniteTimeSpan }; using var q = new StreamReader(await c.GetStreamAsync(url)); while (await q.ReadLineAsync() is not null) { } return null;", "meant to stay open")]
+    [InlineData(Timed + Open + "var t = cts.Token; t = token; await s.CopyToAsync(Stream.Null, t); return null;", "The caller decides")]
     [InlineData("var q = new HttpRequestMessage(); q.Headers.Add(\"Accept\", \"text/event-stream\"); using var r = await http.SendAsync(q, HttpCompletionOption.ResponseHeadersRead); return await r.Content.ReadAsStringAsync();", "meant to stay open")]
     public void What_other_code_decides_is_not_judged(string body, string reason)
     {
@@ -129,6 +135,64 @@ public sealed class DownloadRuleTests
     public void It_follows_the_answer_into_methods_of_the_same_project(string body, string verdict) => Assert.Equal(verdict, Assert.Single(Check(Timed + body)).Verdict.ToString());
 
     [Fact]
+    public void A_stream_of_the_project_that_only_counts_adds_no_limit() =>
+        Assert.Equal(Verdict.Unsafe, Assert.Single(Check(Open + "using var own = new Counted(s); own.CopyTo(Stream.Null); return null;")).Verdict);
+
+    private const string Fetch = "Task<string> Fetch(string u, CancellationToken t = default) { using var r = await http.GetAsync(u, HttpCompletionOption.ResponseHeadersRead, t); return await r.Content.ReadAsStringAsync(t); }\n";
+    private const string TimedCall = "async Task A() { using var c = new CancellationTokenSource(5000); await Fetch(\"u\", c.Token); }\n";
+
+    [Theory]
+    [InlineData("private async " + Fetch + "async Task A() { await Fetch(\"u\"); }", "Unsafe")]
+    [InlineData("public async " + Fetch + "async Task A() { await Fetch(\"u\"); }", "Unsafe")]
+    [InlineData("private async " + Fetch + "async Task A() { await Fetch(\"u\", CancellationToken.None); }", "Unsafe")]
+    [InlineData("private async " + Fetch + TimedCall, "Safe")]
+    [InlineData("private async " + Fetch + "async Task A() { await Fetch(\"u\").WaitAsync(TimeSpan.FromSeconds(5)); }", "Safe")]
+    [InlineData("private async " + Fetch + TimedCall + "async Task B() { await Fetch(\"u\"); }", "Unsafe")]
+    [InlineData("public async " + Fetch + TimedCall, "NotJudged")] // somebody else may call it too
+    [InlineData("private async " + Fetch + TimedCall + "Func<string, CancellationToken, Task<string>> F() => Fetch;", "NotJudged")]
+    [InlineData("private async " + Fetch + "async Task A(CancellationToken t) { await Fetch(\"u\", t); }", "NotJudged")]
+    [InlineData("private async " + Fetch + "async Task A(CancellationToken t) { await Fetch(\"u\", t); } async Task B() { await A(default); }", "Unsafe")]
+    [InlineData("private async " + Fetch + "private Task A(CancellationToken t) => Fetch(\"u\", t); async Task B() { using var c = new CancellationTokenSource(5000); await A(c.Token); }", "Safe")]
+    [InlineData("private async " + Fetch + "public Task A(CancellationToken t) => Fetch(\"u\", t); async Task B() { using var c = new CancellationTokenSource(5000); await A(c.Token); }", "NotJudged")] // A is open to others
+    [InlineData("async Task Fetch(CancellationToken t) { using var c = CancellationTokenSource.CreateLinkedTokenSource(t); c.CancelAfter(5000); t = c.Token; using var s = await http.GetStreamAsync(\"u\", t); await s.CopyToAsync(System.IO.Stream.Null, t); } Task A() => Fetch(default);", "Safe")]
+    [InlineData("private async " + Fetch + "Task A() => Fetch(\"u\");", "NotJudged")]
+    [InlineData("private async " + Fetch + "Task A() => Fetch(\"u\"); async Task B() { await A(); }", "Unsafe")]
+    [InlineData("private async " + Fetch + "async Task A() { await Task.WhenAny(Fetch(\"u\"), Task.Delay(5000)); }", "NotJudged")]
+    [InlineData("private async " + Fetch + "async Task A(CancellationToken t) { await Fetch(\"u\", t); } void B() { Task.Run(() => A(default)).Wait(5000); }", "NotJudged")]
+    [InlineData("private async " + Fetch + "async Task A(CancellationToken t) { await Fetch(\"u\", t); } async Task B() { await A(default).WaitAsync(TimeSpan.FromSeconds(5)); }", "Safe")]
+    [InlineData("private async " + Fetch + "async Task A() { while (true) await A(); }", "NotJudged")]
+    [InlineData("async Task<string> I.Fetch(string u, CancellationToken t) { using var r = await http.GetAsync(u, HttpCompletionOption.ResponseHeadersRead, t); return await r.Content.ReadAsStringAsync(t); } async Task A(I i) { await i.Fetch(\"u\"); }", "NotJudged")]
+    [InlineData("public async " + Fetch + "async Task A(I i) { await i.Fetch(\"u\"); }", "Unsafe")]
+    [InlineData("public async " + Fetch + "async Task A(I i) { await i.Fetch(\"u\"); } class D : I { public Task<string> Fetch(string u, CancellationToken t) => null; }", "NotJudged")]
+    public void The_callers_tell_when_the_limit_is_theirs(string members, string verdict)
+    {
+        var compilation = CSharpCompilation.Create("t", [CSharpSyntaxTree.ParseText($$"""
+            using System; using System.Net.Http; using System.Threading; using System.Threading.Tasks;
+            public interface I { Task<string> Fetch(string u, CancellationToken t = default); }
+            public class C {{(members.Contains("I i") ? ": I" : "")}} { static readonly HttpClient http = new(); {{members}} }
+            """, path: "t.cs", cancellationToken: TestContext.Current.CancellationToken)], ProcessRuleTests.Framework, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.Empty(compilation.GetDiagnostics(TestContext.Current.CancellationToken).Where(d => d.Severity == DiagnosticSeverity.Error));
+        var site = Assert.Single(DownloadRule.Check(compilation, TestContext.Current.CancellationToken));
+        Assert.Equal(verdict, site.Verdict.ToString());
+        Assert.All(site.Problems, p => Assert.StartsWith("The call on line ", p));
+    }
+
+    [Fact]
+    public void A_read_that_cannot_be_resolved_is_not_passed_over()
+    {
+        const string code = "class C { static async System.Threading.Tasks.Task M(System.Net.Http.HttpClient h, Missing m) { using var c = new System.Threading.CancellationTokenSource(5000); using var s = await h.GetStreamAsync(\"u\"); await s.ReadAsync(new byte[9], c.Token); await s.ReadAsync(m.Buffer, m.Token); } }";
+        var compilation = CSharpCompilation.Create("t", [CSharpSyntaxTree.ParseText(code, path: "t.cs", cancellationToken: TestContext.Current.CancellationToken)], ProcessRuleTests.Framework, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.Equal(Verdict.NotJudged, Assert.Single(DownloadRule.Check(compilation, TestContext.Current.CancellationToken)).Verdict);
+    }
+
+    [Theory] // measured in Edge: on .NET 8 the client's limit covers GetStreamAsync, on .NET 10 it does not
+    [InlineData(8, true, "Microsoft.AspNetCore.Components.WebAssembly")]
+    [InlineData(10, false, "Microsoft.AspNetCore.Components.WebAssembly")]
+    [InlineData(8, false, "Microsoft.AspNetCore.Components.WebAssembly", "Microsoft.AspNetCore.Http")]
+    [InlineData(8, false, "System.Net.Http")]
+    public void In_a_browser_the_answer_depends_on_the_version(int version, bool isOld, params string[] references) => Assert.Equal(isOld, DownloadRule.IsOldBrowser(references, version));
+
+    [Fact]
     public void Looking_only_at_the_headers_is_not_a_download() =>
         Assert.Equal(Verdict.NotApplicable, Assert.Single(Check(Get + "return r.Content.Headers.ContentLength;")).Verdict);
 
@@ -139,12 +203,13 @@ public sealed class DownloadRuleTests
         using var workspace = new AdhocWorkspace();
         var project = workspace.AddProject("p", LanguageNames.CSharp).WithCompilationOptions(new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)).WithMetadataReferences(ProcessRuleTests.Framework)
             .AddDocument("a.cs", code, filePath: "/r/a.cs").Project
-            .AddDocument("b.cs", "//----\n// <auto-generated>\n//----\n" + code.Replace("class C", "class D"), filePath: "/r/b.cs").Project;
+            .AddDocument("b.cs", "//----\n// <auto-generated>\n//----\n" + code.Replace("class C", "class D"), filePath: "/r/b.cs").Project
+            .AddDocument("e.g.cs", code.Replace("class C", "class E"), filePath: "/r/e.g.cs").Project;
         var result = await CheckCommand.CheckAsync([project], false, TestContext.Current.CancellationToken);
         Assert.Equal("/r/a.cs", Assert.Single(result.Unsafe).File);
-        Assert.Equal(1, result.GeneratedSkipped);
+        Assert.Equal(2, result.GeneratedSkipped);
         Assert.Null(result.Suggested); // that is for programs
-        Assert.Contains("Left out 1 method(s)", CheckCommand.ToText(result, "/r"));
+        Assert.Contains("Left out 2 method(s)", CheckCommand.ToText(result, "/r"));
     }
 
     [Fact]

@@ -8,7 +8,8 @@ namespace Imara;
 /// <summary>
 /// Finds downloads that can hang although they seem to have a time limit. When a request asks for its answer as a
 /// stream, the client's time limit and the token given to the request end with the headers; each read after that needs
-/// a limit of its own. If the method hands the answer to another method of the project, that one is read too.
+/// a limit of its own. If the method hands the answer to another method of the project, that one is read too. If the limit
+/// is up to the callers, the calls in the project are looked at.
 /// </summary>
 internal static class DownloadRule
 {
@@ -22,6 +23,8 @@ internal static class DownloadRule
 
         // Measured on .NET Framework 4.8: the time limit ends a stalled Stream.Read, but not a stalled CopyToAsync.
         var isFramework = compilation.GetSpecialType(SpecialType.System_Object).ContainingAssembly?.Name == "mscorlib";
+        var isOldBrowser = IsOldBrowser([.. compilation.ReferencedAssemblyNames.Select(n => n.Name)], compilation.GetSpecialType(SpecialType.System_Object).ContainingAssembly?.Identity.Version.Major ?? 0);
+        var callers = new Callers(compilation, cancellationToken);
         return [.. compilation.SyntaxTrees.AsParallel().AsOrdered().WithCancellation(cancellationToken).SelectMany(InTree)];
 
         List<CheckedMethod> InTree(SyntaxTree tree)
@@ -31,18 +34,62 @@ internal static class DownloadRule
             foreach (var call in tree.GetRoot(cancellationToken).DescendantNodes().OfType<InvocationExpressionSyntax>().Where(c => known.MayDownload(ProcessRule.NameOf(c))))
             {
                 var does = model.GetSymbolInfo(call, cancellationToken).Symbol is IMethodSymbol method ? known.Find(method)?.Does : null;
-                if (does == Does.DownloadsStream || (does == Does.Downloads && call.ArgumentList.Arguments.Any(a => IsHeadersOnly(model, a.Expression))))
+                if ((does == Does.DownloadsStream && !isOldBrowser) || (does == Does.Downloads && call.ArgumentList.Arguments.Any(a => IsHeadersOnly(model, a.Expression))))
                 {
-                    found.Add(new Reader(model, known, ProcessRule.BodyOf(call), call, cancellationToken).Judge(isFramework));
+                    found.Add(Judge(model, call));
                 }
             }
 
             return found;
         }
 
+        CheckedMethod Judge(SemanticModel model, InvocationExpressionSyntax call)
+        {
+            var body = ProcessRule.BodyOf(call);
+            var alone = new Reader(model, known, body, call, cancellationToken).Judge(isFramework);
+            if (isFramework || alone.Verdict != Verdict.NotJudged || model.GetDeclaredSymbol(body, cancellationToken) is not IMethodSymbol method
+                || !method.Parameters.Any(p => p.Type.Name == "CancellationToken"))
+            {
+                return alone;
+            }
+
+            var callings = callers.Of(method);
+            var isSafe = callings.Count > 0;
+            foreach (var calling in callings.Where(c => c.Wait != Limit.Set))
+            {
+                var judged = new Reader(model, known, body, call, cancellationToken, calling.Tokens).Judge(isFramework);
+                if (judged.Verdict == Verdict.Unsafe && calling.Wait == Limit.None)
+                {
+                    return judged with { Problems = [$"The call on line {Place(calling.Site, call)} gives it no time limit. {judged.Problems[0]}"] };
+                }
+
+                isSafe &= judged.Verdict == Verdict.Safe;
+            }
+
+            return isSafe && alone.Reason == CallerDecides && callers.SeesAll(method) ? alone with { Verdict = Verdict.Safe, Reason = null } : alone;
+        }
+
         bool IsHeadersOnly(SemanticModel model, ExpressionSyntax argument) =>
             model.GetTypeInfo(argument, cancellationToken).Type?.Name == "HttpCompletionOption" && model.GetConstantValue(argument, cancellationToken) is { Value: 1 };
     }
+
+    private const string CallerDecides = "The caller decides when it stops reading.";
+
+    /// <summary>
+    /// A Blazor app that runs in the browser, before .NET 10. Measured on .NET 8: GetStreamAsync first waits for the whole
+    /// answer there, under the client's time limit. On .NET 10 it does not.
+    /// </summary>
+    internal static bool IsOldBrowser(IReadOnlyCollection<string> references, int version) => version < 10
+        && references.Contains("Microsoft.AspNetCore.Components.WebAssembly")
+        && !references.Contains("Microsoft.AspNetCore.Http"); // the server of such an app
+
+    private static string Place(SyntaxNode node, SyntaxNode from) => node.SyntaxTree == from.SyntaxTree ? $"{LineOf(node)}" : $"{LineOf(node)} of {Path.GetFileName(node.SyntaxTree.FilePath)}";
+
+    private static int LineOf(SyntaxNode node) => node.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+
+    /// <summary>A callback on a token, or a race against a timer.</summary>
+    internal static bool EndedAlongside(IEnumerable<SyntaxNode> nodes, SemanticModel model, CancellationToken cancellationToken) => nodes.OfType<InvocationExpressionSyntax>().Any(c =>
+        ProcessRule.NameOf(c) is "Register" or "UnsafeRegister" or "WhenAny" && model.GetSymbolInfo(c, cancellationToken).Symbol?.ContainingType?.Name is "CancellationToken" or "Task");
 
     /// <param name="Node">The read itself, which may be in a method that this one calls.</param>
     /// <param name="At">Where this method reads, or calls the method that does.</param>
@@ -78,7 +125,7 @@ internal static class DownloadRule
                 _reads.RemoveAll(r => r.At.SpanStart > loaded.At.SpanStart);
             }
 
-            _endedAlongside |= EndedAlongside(nodes);
+            _endedAlongside |= EndedAlongside(nodes, model, cancellationToken);
             _isEventStream |= IsEventStream(nodes);
         }
 
@@ -94,17 +141,15 @@ internal static class DownloadRule
                 : unlimited is not null && _isEventStream ? (Verdict.NotJudged, "It listens to a stream of events, which may be meant to stay open.")
                 : unlimited is not null ? (Verdict.Unsafe, null)
                 : _handedOn ? (Verdict.NotJudged, "The answer is handed to other code, which reads it.")
-                : _reads.Any(r => r.Limit == Limit.Elsewhere) ? (Verdict.NotJudged, "The caller decides when it stops reading.")
+                : _reads.Any(r => r.Limit == Limit.Elsewhere) ? (Verdict.NotJudged, CallerDecides)
                 : (Verdict.Safe, (string?)null);
             return new CheckedMethod(start!.SyntaxTree.FilePath, LineOf(start), ProcessRule.Display(model, body, cancellationToken), verdict,
                 verdict == Verdict.Unsafe ? [Problem(unlimited!)] : [], reason, Job.Download);
         }
 
         private string Problem(SyntaxNode read) => start!.ArgumentList.Arguments.Any(a => IsToken(a.Expression))
-            ? $"The token is given to the request but not to the read on line {Place(read)}. Once the headers are in, neither the token nor the client's time limit applies, so a server that stops sending blocks it for good."
-            : $"The client's time limit ends when the headers are in. The read on line {Place(read)} has none, so a server that stops sending blocks it for good.";
-
-        private string Place(SyntaxNode read) => read.SyntaxTree == start!.SyntaxTree ? $"{LineOf(read)}" : $"{LineOf(read)} of {Path.GetFileName(read.SyntaxTree.FilePath)}";
+            ? $"The token is given to the request but not to the read on line {Place(read, start)}. Once the headers are in, neither the token nor the client's time limit applies, so a server that stops sending blocks it for good."
+            : $"The client's time limit ends when the headers are in. The read on line {Place(read, start)} has none, so a server that stops sending blocks it for good.";
 
         /// <summary>The variables that hold the answer, its stream, or a reader of it.</summary>
         private void FindHolders(List<SyntaxNode> nodes)
@@ -147,13 +192,18 @@ internal static class DownloadRule
 
                     break;
 
+                case InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Expression: var from } } call when Symbol(call) is null && IsAnswer(from):
+                    _handedOn = true; // it cannot be told what this does, for example because a library is missing
+                    break;
+
                 case MemberAccessExpressionSyntax { Name.Identifier.ValueText: "EndOfStream", Expression: var peeked } when IsAnswer(peeked):
                     _reads.Add(new BodyRead(node, node, Limit.None)); // it reads ahead, and takes no token
                     break;
 
                 case ArgumentSyntax { Parent.Parent: { } taker } argument when IsAnswer(argument.Expression):
-                    _handedOn |= !(taker is ExpressionSyntax wrapped && IsAnswer(wrapped))
-                        && !(taker is InvocationExpressionSyntax reads && (DoneBy(reads) == Does.ReadsArgument || Follow(reads) is not null));
+                    // A stream of the project's own may not pass the token on, so with it no read is called safe.
+                    _handedOn |= (taker is BaseObjectCreationExpressionSyntax made && !IsFromSystem(model.GetTypeInfo(made, cancellationToken).Type)) || (!(taker is ExpressionSyntax wrapped && IsAnswer(wrapped))
+                        && !(taker is InvocationExpressionSyntax reads && (DoneBy(reads) == Does.ReadsArgument || Follow(reads) is not null)));
                     break;
 
                 case AssignmentExpressionSyntax { Left: var kept } assignment when Symbol(kept) is IFieldSymbol or IPropertySymbol:
@@ -248,18 +298,17 @@ internal static class DownloadRule
 
         private static ITypeSymbol? Unwrapped(ITypeSymbol? type) => type is INamedTypeSymbol { Name: "Task" or "ValueTask", TypeArguments: [var inner] } ? inner : type;
 
-        /// <summary>One of .NET's own. A stream that somebody else wrote may set a time limit inside.</summary>
-        private static bool IsStreamOrReader(ITypeSymbol? type)
+        /// <summary>One of .NET's own, or one of this project that has nothing to do with time.</summary>
+        private bool IsStreamOrReader(ITypeSymbol? type)
         {
-            var outermost = type?.ContainingNamespace;
-            while (outermost is { ContainingNamespace.IsGlobalNamespace: false })
+            while (!IsFromSystem(type))
             {
-                outermost = outermost.ContainingNamespace;
-            }
+                if (type is null || type.DeclaringSyntaxReferences.IsEmpty || type.DeclaringSyntaxReferences.Any(r => MaySetALimit(r.GetSyntax(cancellationToken))))
+                {
+                    return false;
+                }
 
-            if (outermost?.Name != "System")
-            {
-                return false;
+                type = type.BaseType;
             }
 
             for (; type is not null; type = type.BaseType)
@@ -271,6 +320,31 @@ internal static class DownloadRule
             }
 
             return false;
+        }
+
+        /// <summary>It names a time or a timer, or calls code that is neither its own nor .NET's.</summary>
+        private bool MaySetALimit(SyntaxNode type)
+        {
+            var there = model.Compilation.GetSemanticModel(type.SyntaxTree);
+            return type.DescendantNodes().Any(n => n switch
+            {
+                InvocationExpressionSyntax call => there.GetSymbolInfo(call, cancellationToken).Symbol is not { } called
+                    || !(IsFromSystem(called.ContainingType) || called.DeclaringSyntaxReferences.Any(r => r.SyntaxTree == type.SyntaxTree && type.Span.Contains(r.Span))),
+                SimpleNameSyntax { Identifier.ValueText: var name } => name is "TimeSpan" or "CancellationTokenSource" or "CancelAfter" or "WaitAsync" or "WhenAny" or "Delay" or "Register" or "DateTime" or "DateTimeOffset" or "TickCount64" or "TickCount"
+                    || name.Contains("Timer", StringComparison.OrdinalIgnoreCase) || name.Contains("Stopwatch", StringComparison.OrdinalIgnoreCase) || name.Contains("Deadline", StringComparison.OrdinalIgnoreCase),
+                _ => false,
+            });
+        }
+
+        private static bool IsFromSystem(ITypeSymbol? type)
+        {
+            var outermost = type?.ContainingNamespace;
+            while (outermost is { ContainingNamespace.IsGlobalNamespace: false })
+            {
+                outermost = outermost.ContainingNamespace;
+            }
+
+            return outermost?.Name == "System";
         }
 
         private Limit LimitOf(InvocationExpressionSyntax read)
@@ -289,18 +363,15 @@ internal static class DownloadRule
         private bool IsTask(InvocationExpressionSyntax call) =>
             model.GetTypeInfo(call, cancellationToken).Type?.Name is "Task" or "ValueTask" or "IAsyncEnumerable" or "ConfiguredCancelableAsyncEnumerable";
 
-        /// <summary>A callback on a token, or a race against a timer.</summary>
-        private bool EndedAlongside(List<SyntaxNode> nodes) => nodes.OfType<InvocationExpressionSyntax>().Any(c =>
-            ProcessRule.NameOf(c) is "Register" or "UnsafeRegister" or "WhenAny" && Symbol(c)?.ContainingType?.Name is "CancellationToken" or "Task");
-
-        private static bool IsEventStream(List<SyntaxNode> nodes) => nodes.OfType<LiteralExpressionSyntax>().Any(l => l.Token.Value is "text/event-stream");
+        /// <summary>It says so, or it switches the client's own limit off and then reads line by line.</summary>
+        private static bool IsEventStream(List<SyntaxNode> nodes) => nodes.OfType<LiteralExpressionSyntax>().Any(l => l.Token.Value is "text/event-stream")
+            || (nodes.OfType<IdentifierNameSyntax>().Any(n => n.Identifier.ValueText == "InfiniteTimeSpan")
+                && nodes.OfType<InvocationExpressionSyntax>().Any(c => ProcessRule.NameOf(c) is "ReadLine" or "ReadLineAsync" && c.Ancestors().Any(a => a is WhileStatementSyntax or ForStatementSyntax or DoStatementSyntax)));
 
         private bool IsToken(ExpressionSyntax argument) => model.GetTypeInfo(argument, cancellationToken).ConvertedType?.Name == "CancellationToken";
 
         private Does? DoneBy(InvocationExpressionSyntax call) => Symbol(call) is IMethodSymbol method ? known.Find(method)?.Does : null;
 
         private ISymbol? Symbol(SyntaxNode node) => model.GetSymbolInfo(node, cancellationToken).Symbol;
-
-        private static int LineOf(SyntaxNode node) => node.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
     }
 }

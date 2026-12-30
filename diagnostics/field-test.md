@@ -1,6 +1,6 @@
 # Field test: the process rule on open-source code
 
-29 and 30 December 2026. The rule was run on the C# files of 405 open-source projects, in six rounds. In the first three (26 projects), every method it called unsafe or safe was then read by hand. In the last three (379 projects), every safe one was read, and part of the unsafe ones.
+29 and 30 December 2026. The rule was run on the C# files of 505 open-source projects, in seven rounds. In the first three (26 projects), every method it called unsafe or safe was then read by hand. In the last four (479 projects), every safe one was read, and part of the unsafe ones.
 
 The projects were not built. The files of each were compiled together against .NET 10 only, so code that depends on other packages was seen less completely than `imara check` would see it.
 
@@ -16,12 +16,13 @@ The projects were not built. The files of each were compiled together against .N
 | **98 unseen projects, fourth version** (`c6871c1`) | 5 wrong found in about 100 read, of 224 | **25 of 27** |
 | **131 unseen projects, fifth version** (`2ba40f5`) | **40 of 40** in a random sample, of 360 | **20 of 22** |
 | **150 unseen projects, sixth version** (`369578a`) | **80 of 80** in a random sample, of 394 | **173 of 173** |
+| **100 unseen projects, seventh version** (not published in that form) | 39 of 40 in a random sample, of 126, and 24 of the other 25 | **70 of 72** |
 
 **The rows in bold are the guide to how the rule does on new code.** The third and fifth rows are measured on code the rule was tuned on.
 
 Correction: the fourth and fifth rows first said 24 of 27 and 28 of 28 for "safe". duplicati `GPGPassphraseLineEndingTests.Run` was counted as rightly safe, but its time limit does nothing when it runs out.
 
-**On new code, a "safe" verdict was right 173 times out of 173 in the last trial**, against 45 of 49 in the two before it and 23 of 27 before that. The fixes in between are the reason for the trial: they had not met new code until then. No mistake in 173 does not mean there are none.
+**On new code, a "safe" verdict was right 70 times out of 72 in the last trial**, 173 of 173 in the one before it, 45 of 49 in the two before that, and 23 of 27 before those. The two mistakes of the last trial are fixed, but the fixes have not met new code yet.
 
 The fourth row (12 projects) leans on a few projects: 44 of its 99 verdicts are from duplicati, and 18 of its 27 safe ones are from duplicati and VFSForGit.
 
@@ -94,6 +95,24 @@ The agent that wrote the rule also read the results.
 
 "Not judged" is higher than in trial 5: 271 of 838 methods (32%), against 68 of 450 (15%). The most common reason is that the caller decides when the waiting stops (97).
 
+## Trial 7: looking at the callers
+
+When the callers decide how long a method waits, the program check now looks at the calls, in all the projects of a solution, as the download check already did. It says "unsafe" if a call gives no time limit, and "safe" only if every call gives one and no other code can call the method.
+
+**On the 379 projects of trials 4 to 6**, this settles 37 of the 110 methods where the caller decides: 35 unsafe and 2 safe. All 37 were read, with the calls they are blamed on, and no mistake was found. No other verdict changed.
+
+**On 100 projects that no earlier trial used**, 90 of which start programs, the rule was frozen first. It gave 72 safe, 151 unsafe and 123 not judged.
+
+- Looking at the callers settled 17 of 60 methods: 13 unsafe and 4 safe. All were read, and 16 are right.
+- Every safe one was read. Two of the 72 were wrong. In one, the time limit is optional, and without it the method waits for good. In the other, a second method writes the program's input with no time limit.
+- The change that trial 6 left untested (output that is captured in another method) added 12 unsafe and 4 safe ones here. All 16 were read. The 12 are right, but 2 of the 4 safe ones are the two mistakes above. So that change was weaker than trial 6 suggested. The other 64 safe ones it did not touch are all right.
+- 40 of the unsafe ones that neither change touched were picked at random and read. 39 are right.
+- Three false alarms are known, all in one project. It ends its programs with a helper of its own, `WaitForExitWithTimeoutAsync`, which the rule did not notice.
+
+All five mistakes are fixed: those methods are now "not judged". The fixed rule was run again on all 479 projects and changed nothing else. On the 100 new projects it gives 70 safe, 148 unsafe and 128 not judged.
+
+The agent that wrote the rule also read the results.
+
 ## Strongest findings
 
 `azure-pipelines-agent`: `FileContainerProvider.ExtractTar` and `TeeUtil.SetPermissions` wait without a limit, and read the error output only afterwards. If `tar` or `chmod` prints more errors than the pipe holds, both sides wait for each other. 
@@ -106,7 +125,7 @@ All of these were found by reading. None was reproduced or reported.
 
 ## Known gaps
 
-- About one in three methods that capture output is not judged (trial 6).
+- About one in three methods that capture output is not judged (128 of 346 in trial 7). The most common reason is still that the caller decides (45): the method is public, or its callers pass the question on.
 - A method that writes input before it reads any output can block both sides. The rule does not call it safe, but does not report it either.
 - "Safe" is about waiting for good. If a time limit makes the method leave but nobody stops the program, the program may keep running.
 - Only methods the rule calls safe or unsafe were all read. Methods it calls "not judged" or ignores were sampled, so missed problems are possible.

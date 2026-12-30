@@ -10,7 +10,8 @@ namespace Imara;
 /// <param name="Site">The call that settles what the tokens are worth.</param>
 /// <param name="Tokens">What the tokens are worth that the method is given.</param>
 /// <param name="Wait">How long the caller waits: without a limit of its own, with one, or not known.</param>
-internal sealed record Calling(InvocationExpressionSyntax Site, IReadOnlyDictionary<ISymbol, Limit> Tokens, Limit Wait);
+/// <param name="IsDirect">False when the site calls another method, which passes on what it is given.</param>
+internal sealed record Calling(InvocationExpressionSyntax Site, IReadOnlyDictionary<ISymbol, Limit> Tokens, Limit Wait, bool IsDirect = true);
 
 /// <summary>Finds the calls to a method, and what time limits they give it.</summary>
 /// <param name="compilations">The project of the method, and others that may call it.</param>
@@ -70,6 +71,35 @@ internal sealed class Callers(IReadOnlyList<Compilation> compilations, Cancellat
         return found;
     }
 
+    /// <summary>Judges a method again for each call to it, when it cannot be judged alone.</summary>
+    /// <param name="judge">Judges the method, given what its tokens are worth.</param>
+    /// <param name="mayBeSafe">True when the callers are all that stands between the method and a "safe".</param>
+    public CheckedMethod Settle(CheckedMethod alone, IMethodSymbol method, SyntaxTree tree, bool mayBeSafe, Func<IReadOnlyDictionary<ISymbol, Limit>, CheckedMethod> judge)
+    {
+        if (alone.Verdict != Verdict.NotJudged || !method.Parameters.Any(p => p.Type.Name == "CancellationToken"))
+        {
+            return alone;
+        }
+
+        var callings = Of(method);
+        var isSafe = callings.Count > 0;
+        foreach (var calling in callings.Where(c => c.Wait != Limit.Set))
+        {
+            var judged = judge(calling.Tokens);
+            if (judged.Verdict == Verdict.Unsafe && calling.Wait == Limit.None)
+            {
+                var line = calling.Site.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+                var path = calling.Site.SyntaxTree.FilePath;
+                var place = calling.Site.SyntaxTree == tree ? $"{line}" : $"{line} of {Path.GetFileName(Path.GetDirectoryName(path))}/{Path.GetFileName(path)}"; // there may be many a Program.cs
+                return judged with { Problems = [$"The call on line {place} {(calling.IsDirect ? "gives it" : "leads here with")} no time limit. {judged.Problems[0]}", .. judged.Problems.Skip(1)] };
+            }
+
+            isSafe &= judged.Verdict == Verdict.Safe;
+        }
+
+        return isSafe && mayBeSafe && SeesAll(method) ? alone with { Verdict = Verdict.Safe, Reason = null } : alone;
+    }
+
     private IEnumerable<Calling> At(InvocationExpressionSyntax site, IInvocationOperation operation, IMethodSymbol method, SemanticModel model, int depth)
     {
         var body = ProcessRule.BodyOf(site);
@@ -83,7 +113,7 @@ internal sealed class Callers(IReadOnlyList<Compilation> compilations, Cancellat
         // It passes on what it is given itself, so its own callers may tell.
         var above = Of(caller, depth + 1);
         var isPassedOn = here.Tokens.Values.Contains(Limit.Elsewhere);
-        var settled = above.Select(a => Calling(a) with { Site = isPassedOn ? a.Site : site }); // the call that leaves out the limit is the one to show
+        var settled = above.Select(a => isPassedOn ? Calling(a) with { Site = a.Site, IsDirect = false } : Calling(a)); // the call that leaves out the limit is the one to show
         return above.Count > 0 && SeesAll(caller) ? settled : settled.Append(here);
 
         Calling Calling(Calling? from)

@@ -48,26 +48,8 @@ internal static class DownloadRule
         {
             var body = ProcessRule.BodyOf(call);
             var alone = new Reader(model, known, body, call, cancellationToken).Judge(isFramework);
-            if (isFramework || alone.Verdict != Verdict.NotJudged || model.GetDeclaredSymbol(body, cancellationToken) is not IMethodSymbol method
-                || !method.Parameters.Any(p => p.Type.Name == "CancellationToken"))
-            {
-                return alone;
-            }
-
-            var callings = callers.Of(method);
-            var isSafe = callings.Count > 0;
-            foreach (var calling in callings.Where(c => c.Wait != Limit.Set))
-            {
-                var judged = new Reader(model, known, body, call, cancellationToken, calling.Tokens).Judge(isFramework);
-                if (judged.Verdict == Verdict.Unsafe && calling.Wait == Limit.None)
-                {
-                    return judged with { Problems = [$"The call on line {Place(calling.Site, call)} gives it no time limit. {judged.Problems[0]}"] };
-                }
-
-                isSafe &= judged.Verdict == Verdict.Safe;
-            }
-
-            return isSafe && alone.Reason == CallerDecides && callers.SeesAll(method) ? alone with { Verdict = Verdict.Safe, Reason = null } : alone;
+            return isFramework || model.GetDeclaredSymbol(body, cancellationToken) is not IMethodSymbol method ? alone
+                : callers.Settle(alone, method, call.SyntaxTree, alone.Reason == CallerDecides, tokens => new Reader(model, known, body, call, cancellationToken, tokens).Judge(isFramework));
         }
 
         bool IsHeadersOnly(SemanticModel model, ExpressionSyntax argument) =>

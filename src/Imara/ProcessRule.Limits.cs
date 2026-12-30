@@ -61,8 +61,13 @@ internal static partial class ProcessRule
             };
 
         /// <summary>The program was given to other code before this point, which may have waited for it or stopped it.</summary>
-        private bool HandedOnBefore(SyntaxNode wait) => _body.DescendantNodes().OfType<ArgumentSyntax>()
-            .Any(a => a.SpanStart > _start.SpanStart && a.Span.End < wait.SpanStart && a.Parent?.Parent is InvocationExpressionSyntax && IsProcess(a.Expression) && !RunsAlongside(a) && MayBothRun(a, wait));
+        private bool HandedOnBefore(SyntaxNode wait) => _body.DescendantNodes().OfType<InvocationExpressionSyntax>()
+            .Any(c => c.SpanStart > _start.SpanStart && c.Span.End < wait.SpanStart && (c.ArgumentList.Arguments.Any(a => IsProcess(a.Expression)) || IsUnknownExtension(c)) && !RunsAlongside(c) && MayBothRun(c, wait));
+
+        /// <summary><c>p.WaitOrStop()</c>, where that is a method of the project itself, or one that cannot be resolved.</summary>
+        private bool IsUnknownExtension(InvocationExpressionSyntax call) =>
+            call.Expression is MemberAccessExpressionSyntax { Expression: var on } && IsProcess(on)
+            && (Symbol(call) is not IMethodSymbol method || (method.IsExtensionMethod && known.Find(method) is null));
 
         /// <summary>A time limit in a loop starts anew each time round. A token's does not, and a loop that also starts the program is a retry.</summary>
         private bool WaitsAgain(SyntaxNode wait) =>
@@ -173,6 +178,11 @@ internal static partial class ProcessRule
         /// <summary>Input written on the spot, with neither a token nor a text that is known to be short.</summary>
         private bool WritesInputUnlimited(InvocationExpressionSyntax call)
         {
+            if (!RunsAlongside(call) && call.ArgumentList.Arguments.Any(a => IsProcess(a.Expression)) && WritesInputItself(call))
+            {
+                return !IsAsync(NameOf(call)) || BlocksOn(call, LimitOf(call)) is not (null or Limit.Set);
+            }
+
             var name = NameOf(call) ?? "";
             var writes = call.Expression is MemberAccessExpressionSyntax { Expression: var to } && IsInput(to) && name.StartsWith("Write", StringComparison.Ordinal);
             var given = call.ArgumentList.Arguments;
@@ -184,6 +194,13 @@ internal static partial class ProcessRule
             return (!IsAsync(name) || BlocksOn(call, Limit.None) is not null)
                 && !(writes && given.All(a => model.GetConstantValue(a.Expression, cancellationToken).HasValue));
         }
+
+        /// <summary>A method of the project that is given the program and writes to it.</summary>
+        private bool WritesInputItself(InvocationExpressionSyntax call) => Symbol(call) is IMethodSymbol method
+            && method.DeclaringSyntaxReferences.Select(r => r.GetSyntax(cancellationToken)).SelectMany(d => d.DescendantNodes()).OfType<InvocationExpressionSyntax>()
+                .Any(c => c.Expression is MemberAccessExpressionSyntax { Name.Identifier.ValueText: var name, Expression: var on } && name.StartsWith("Write", StringComparison.Ordinal)
+                    && on.DescendantNodesAndSelf().OfType<SimpleNameSyntax>().Any(n => n.Identifier.ValueText == "StandardInput")
+                    && !c.ArgumentList.Arguments.All(a => a.Expression is LiteralExpressionSyntax));
 
         private bool IsInput(ExpressionSyntax expression) => expression switch
         {

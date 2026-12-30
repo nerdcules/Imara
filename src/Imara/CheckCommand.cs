@@ -67,7 +67,7 @@ internal static class CheckCommand
         var callers = new Callers([.. compilations.Select(c => c.Compilation)], cancellationToken);
         foreach (var (name, compilation) in compilations)
         {
-            if (ProcessRule.Check(compilation, cancellationToken, known) is not { } all)
+            if (ProcessRule.Check(compilation, cancellationToken, known, callers) is not { } all)
             {
                 notChecked.Add(name);
                 continue;

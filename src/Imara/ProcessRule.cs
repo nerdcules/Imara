@@ -36,7 +36,8 @@ internal sealed record CheckedMethod(string File, int Line, string Method, Verdi
 /// Finds the methods that start a program and capture its output, and checks the two things such copies tend to
 /// disagree on: a time limit that really applies, and draining both output pipes. It reads one method at a time and
 /// goes by the order of the source text, apart from branches that cannot both run and lambdas that run alongside; it
-/// does not follow a process into other methods, and a method that handles several programs is never called safe.
+/// does not follow a process into other methods, and a method that handles several programs is never called safe. If
+/// only a token from the callers can end the wait, the calls to the method are looked at.
 /// </summary>
 internal static partial class ProcessRule
 {
@@ -47,7 +48,8 @@ internal static partial class ProcessRule
     private const string NoLimitOnOnePath = "On one path, nothing limits how long it waits, so a stuck program blocks it for good.";
 
     /// <summary>Null when the compilation has no <c>System.Diagnostics.Process</c>: its references did not load, so silence would mean nothing.</summary>
-    public static IReadOnlyList<CheckedMethod>? Check(Compilation compilation, CancellationToken cancellationToken = default, MethodCatalogue? methods = null)
+    /// <param name="among">Finds the callers, also in other projects. Without it, only those in this one.</param>
+    public static IReadOnlyList<CheckedMethod>? Check(Compilation compilation, CancellationToken cancellationToken = default, MethodCatalogue? methods = null, Callers? among = null)
     {
         var known = methods ?? MethodCatalogue.BuiltIn;
         var process = compilation.GetTypeByMetadataName("System.Diagnostics.Process");
@@ -57,6 +59,7 @@ internal static partial class ProcessRule
             return null;
         }
 
+        var callers = among ?? new Callers([compilation], cancellationToken);
         return [.. compilation.SyntaxTrees.AsParallel().AsOrdered().WithCancellation(cancellationToken).SelectMany(InTree)];
 
         List<CheckedMethod> InTree(SyntaxTree tree)
@@ -68,15 +71,22 @@ internal static partial class ProcessRule
                 .Select(call => (Call: call, Method: model.GetSymbolInfo(call, cancellationToken).Symbol is IMethodSymbol method ? known.Find(method) : null)).ToList();
             foreach (var group in calls.Where(c => c.Method?.Does == Does.Starts).GroupBy(c => BodyOf(c.Call)))
             {
-                sites.Add(new Reader(model, process, startInfo, known, cancellationToken).Read(group.Key, group.First().Call));
+                sites.Add(Judge(group.Key, tokens => new Reader(model, process, startInfo, known, cancellationToken, tokens).Read(group.Key, group.First().Call)));
             }
 
             foreach (var (call, method) in calls.Where(c => c.Method?.Does == Does.Runs))
             {
-                sites.Add(new Reader(model, process, startInfo, known, cancellationToken).ReadRun(BodyOf(call), call, method!));
+                sites.Add(Judge(BodyOf(call), tokens => new Reader(model, process, startInfo, known, cancellationToken, tokens).ReadRun(BodyOf(call), call, method!)));
             }
 
             return sites;
+
+            // When only the callers can tell what ends the wait, the calls are looked at.
+            CheckedMethod Judge(SyntaxNode body, Func<IReadOnlyDictionary<ISymbol, Limit>?, CheckedMethod> read)
+            {
+                var alone = read(null);
+                return alone.Reason == CallerDecides && model.GetDeclaredSymbol(body, cancellationToken) is IMethodSymbol method ? callers.Settle(alone, method, tree, true, read) : alone;
+            }
         }
     }
 
@@ -117,7 +127,7 @@ internal static partial class ProcessRule
     /// <summary>A read that was started and kept as a task.</summary>
     private sealed record ReadTask(string Stream, Limit Limit, bool ToEnd, ISymbol? Program);
 
-    private sealed partial class Reader(SemanticModel model, INamedTypeSymbol process, INamedTypeSymbol startInfo, MethodCatalogue known, CancellationToken cancellationToken)
+    private sealed partial class Reader(SemanticModel model, INamedTypeSymbol process, INamedTypeSymbol startInfo, MethodCatalogue known, CancellationToken cancellationToken, IReadOnlyDictionary<ISymbol, Limit>? given)
     {
         private static readonly string[] Streams = ["Output", "Error"];
         private static readonly string[] TimeWords = ["time", "milli", "second", "limit"];
@@ -147,7 +157,7 @@ internal static partial class ProcessRule
 
         public CheckedMethod Read(SyntaxNode body, SyntaxNode start)
         {
-            (_body, _start, _limits) = (body, start, new TimeLimits(model, body, cancellationToken));
+            (_body, _start, _limits) = (body, start, new TimeLimits(model, body, cancellationToken, given));
             var nodes = body.DescendantNodes(child => child == body || !IsBody(child)).ToList();
             foreach (var node in nodes)
             {
@@ -182,7 +192,7 @@ internal static partial class ProcessRule
         /// <summary>A call that does the whole job, so all that can be missing is the time limit.</summary>
         public CheckedMethod ReadRun(SyntaxNode body, InvocationExpressionSyntax call, KnownMethod method)
         {
-            (_body, _start, _limits) = (body, call, new TimeLimits(model, body, cancellationToken));
+            (_body, _start, _limits) = (body, call, new TimeLimits(model, body, cancellationToken, given));
             var limit = method.Limit == LimitedBy.Always ? Limit.Set : LimitOfRun(call);
             if (limit != Limit.Set && IsAsync(method.Name))
             {

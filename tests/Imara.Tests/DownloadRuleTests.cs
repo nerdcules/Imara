@@ -254,7 +254,7 @@ public sealed class DownloadRuleTests
         Assert.Empty((await app.GetCompilationAsync(TestContext.Current.CancellationToken))!.GetDiagnostics(TestContext.Current.CancellationToken).Where(d => d.Severity == DiagnosticSeverity.Error));
         var site = Assert.Single((await CheckCommand.CheckAsync(app.Solution.Projects, false, TestContext.Current.CancellationToken)).Sites);
         Assert.Equal(verdict, site.Verdict.ToString());
-        Assert.All(site.Problems, p => Assert.StartsWith("The call on line 1 of a.cs gives it no time limit.", p));
+        Assert.All(site.Problems, p => Assert.StartsWith("The call on line 1 of r/a.cs gives it no time limit.", p));
 
         // A test may leave out the limit.
         var tested = app.Solution.WithProjectAssemblyName(app.Id, "app").AddMetadataReference(app.Id, CSharpCompilation.Create("xunit.core").ToMetadataReference());

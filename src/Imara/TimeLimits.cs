@@ -23,6 +23,25 @@ internal sealed class TimeLimits(SemanticModel model, SyntaxNode body, Cancellat
     /// <summary>Null when the argument is neither a time nor a token.</summary>
     public Limit? Of(ExpressionSyntax argument)
     {
+        // limit ?? Timeout.InfiniteTimeSpan
+        var (one, other) = argument switch
+        {
+            ConditionalExpressionSyntax choice => (choice.WhenTrue, choice.WhenFalse),
+            BinaryExpressionSyntax { RawKind: (int)SyntaxKind.CoalesceExpression } choice => (choice.Left, choice.Right),
+            ParenthesizedExpressionSyntax inner => (inner.Expression, inner.Expression),
+            _ => (null, null),
+        };
+        if (one is not null && Of(one) is { } first && Of(other!) is { } second)
+        {
+            // The left side of ?? counts only when it is not null.
+            if (argument is BinaryExpressionSyntax && Symbol(one) is IParameterSymbol { HasExplicitDefaultValue: true, ExplicitDefaultValue: null })
+            {
+                first = Limit.Set;
+            }
+
+            return first == second ? first : Limit.Elsewhere;
+        }
+
         var symbol = Symbol(argument);
         var type = model.GetTypeInfo(argument, cancellationToken).ConvertedType;
         if (type?.Name == "CancellationToken")

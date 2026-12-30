@@ -139,4 +139,24 @@ public sealed class ProcessLimitTests
     [InlineData("using var p = Process.Start(info); p.BeginOutputReadLine(); p.BeginErrorReadLine(); await p.WaitForExitAsync(token); return null;", "The caller decides when it stops waiting.")]
     [InlineData("var p = Process.Start(info); p.BeginOutputReadLine(); p.BeginErrorReadLine(); return null;", "Nothing here waits for the program.")]
     public void What_is_not_judged_says_why(string body, string reason) => Assert.Equal(reason, Site(body).Reason);
+
+    [Theory]
+    [InlineData("TimeSpan.FromSeconds(5)", "Timeout.InfiniteTimeSpan", nameof(Verdict.NotJudged))]
+    [InlineData("TimeSpan.FromSeconds(5)", "TimeSpan.FromSeconds(60)", nameof(Verdict.Safe))]
+    [InlineData("Timeout.InfiniteTimeSpan", "Timeout.InfiniteTimeSpan", nameof(Verdict.Unsafe))]
+    public void A_choice_of_limits_is_worth_its_weakest(string one, string other, string verdict) =>
+        Assert.Equal(verdict, Site(Start + $"try {{ await p.WaitForExitAsync().WaitAsync(capture ? {one} : ({other})); }} catch {{ p.Kill(); throw; }}" + All).Verdict.ToString());
+
+    [Theory]
+    [InlineData("TimeSpan.FromSeconds(30)", nameof(Verdict.Safe))]
+    [InlineData("Timeout.InfiniteTimeSpan", nameof(Verdict.NotJudged))]
+    public void An_optional_limit_is_worth_what_replaces_it(string other, string verdict) =>
+        Assert.Equal(verdict, Site($"return Inner(); string Inner(TimeSpan? limit = null) {{ {Start}using var c = new CancellationTokenSource(limit ?? {other}); try {{ p.WaitForExitAsync(c.Token).Wait(); }} catch {{ p.Kill(); throw; }}{All} }}").Verdict.ToString());
+
+    [Theory]
+    [InlineData("Feed(p, token.ToString()); static void Feed(Process q, string s) => q.StandardInput.Write(s);", nameof(Verdict.NotJudged))]
+    [InlineData("await FeedAsync(p, c.Token); static async Task FeedAsync(Process q, CancellationToken t) => await q.StandardInput.WriteAsync(new string('x', 99999).AsMemory(), t);", nameof(Verdict.Safe))]
+    [InlineData("Feed(p); static void Feed(Process q) { q.StandardInput.WriteLine(\"y\"); q.StandardInput.Close(); }", nameof(Verdict.Safe))]
+    public void Input_that_another_method_writes_counts_too(string feed, string verdict) =>
+        Assert.Equal(verdict, Site(Timed + Start + feed + " try { await p.WaitForExitAsync(c.Token); } catch { p.Kill(); throw; }" + All).Verdict.ToString());
 }

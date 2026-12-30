@@ -38,6 +38,7 @@ dotnet run --project src/Imara -- check path/to/App.slnx
 |---|---|
 | `--json` | Machine-readable output |
 | `--include-tests` | Check test projects too |
+| `--methods=<file>` | Also use the methods described in this file |
 
 Exit codes: **0** no problems, **1** problems found, **2** some code could not be checked. Restore the solution first (`dotnet restore`).
 
@@ -47,12 +48,41 @@ Exit codes: **0** no problems, **1** problems found, **2** some code could not b
 - No time limit at all.
 - An output stream that is captured but never read, or is read only after the other one, or the program, has ended.
 
+### Teaching it new methods
+
+What Imara knows about methods that run programs is in `methods.json`, next to the program. It is read each time Imara runs, so a new method needs no new build. If a method changes how the check itself must reason, that still needs code.
+
+To see what it knows, and which process methods in your code it does not know yet, most used first:
+
+```bash
+dotnet run --project src/Imara -- methods
+dotnet run --project src/Imara -- methods path/to/App.slnx
+```
+
+To add your own, put a file called `imara.methods.json` next to the solution:
+
+```json
+{
+  "methods": [
+    { "method": "MyApp.Shell.Run", "does": "runs", "rank": 1 },
+    { "method": "MyApp.Git.Read", "does": "runs", "limit": "always" }
+  ]
+}
+```
+
+- `does` says what the method does. `methods.json` explains every word it can be.
+- `limit` is `always` for a method with its own time limit. Otherwise a call needs a time or a token.
+- `rank` decides which method Imara suggests first, 1 being the best, when no method in the code does the job safely.
+
+An entry replaces an earlier one for the same method. Imara takes these files at their word, so a wrong entry gives wrong verdicts. It names each file that it uses.
+
 ### Limits
 
 - C# only.
 - It reads one method at a time. If the program or its time limit is up to other code, the method is listed as "not judged". Each comes with the reason.
 - "Safe" is right most of the time, not always. On 229 open-source projects it had not seen, 45 of its 49 "safe" verdicts were right, and so were all 40 "unsafe" ones in a random sample from the last 131. The four mistakes are fixed, but the fixed rule has not met new code yet: see `diagnostics/field-test.md`.
 - A method that handles several programs is never called safe.
+- .NET 11's `SafeProcessHandle` methods are not checked.
 - It does not check for a program that stops reading its input.
 
 ## CodeGraph

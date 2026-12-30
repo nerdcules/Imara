@@ -11,6 +11,10 @@
     <PackageReference Include="Microsoft.Build.Framework" Version="17.11.48" ExcludeAssets="runtime" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup>
+    <!-- A file beside the program, not inside it, so that it can be changed without a build. -->
+    <Content Include="methods.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="Imara.Tests" />
   </ItemGroup>
 </Project>

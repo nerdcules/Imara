@@ -1,0 +1,72 @@
+{
+  // What Imara knows about methods that run programs. Read when Imara runs, so changing it needs no rebuild.
+  // To add to it for one solution, put a file like this, called imara.methods.json, next to the solution.
+  //
+  // does:  starts        starts a program and returns it
+  //        waits         waits for the program to end
+  //        stops         stops the program
+  //        readsOutput, readsError, readsBoth   reads what the program prints, to the end
+  //        readsStream   reads the stream it is called on, to the end
+  //        readsPart     reads one line or block of the stream it is called on
+  //        runs          starts, reads everything, waits, and stops the program when the time limit runs out
+  //        other         nothing that matters here
+  // limit: argument      only a time or token passed in the call limits it (the default)
+  //        always        it has a time limit of its own
+  // rank:  for "runs": which one to suggest first, 1 being the best
+  "methods": [
+    { "method": "System.Diagnostics.Process.RunAndCaptureText", "does": "runs", "rank": 1, "since": ".NET 11" },
+    { "method": "System.Diagnostics.Process.RunAndCaptureTextAsync", "does": "runs", "rank": 2, "since": ".NET 11" },
+
+    { "method": "System.Diagnostics.Process.Start", "does": "starts" },
+    { "method": "System.Diagnostics.Process.WaitForExit", "does": "waits" },
+    { "method": "System.Diagnostics.Process.WaitForExitAsync", "does": "waits" },
+    { "method": "System.Diagnostics.Process.WaitForExitStatus", "does": "waits", "since": ".NET 11" },
+    { "method": "System.Diagnostics.Process.WaitForExitStatusAsync", "does": "waits", "since": ".NET 11" },
+    { "method": "System.Diagnostics.Process.TryWaitForExitStatus", "does": "waits", "since": ".NET 11" },
+    { "method": "System.Diagnostics.Process.Kill", "does": "stops" },
+
+    { "method": "System.Diagnostics.Process.BeginOutputReadLine", "does": "readsOutput" },
+    { "method": "System.Diagnostics.Process.BeginErrorReadLine", "does": "readsError" },
+    // When their time runs out, these stop reading but leave the program running.
+    { "method": "System.Diagnostics.Process.ReadAllText", "does": "readsBoth", "since": ".NET 11" },
+    { "method": "System.Diagnostics.Process.ReadAllTextAsync", "does": "readsBoth", "since": ".NET 11" },
+    { "method": "System.Diagnostics.Process.ReadAllBytes", "does": "readsBoth", "since": ".NET 11" },
+    { "method": "System.Diagnostics.Process.ReadAllBytesAsync", "does": "readsBoth", "since": ".NET 11" },
+    { "method": "System.Diagnostics.Process.ReadAllLines", "does": "readsBoth", "since": ".NET 11" },
+    { "method": "System.Diagnostics.Process.ReadAllLinesAsync", "does": "readsBoth", "since": ".NET 11" },
+
+    { "method": "System.IO.StreamReader.ReadToEnd", "does": "readsStream" },
+    { "method": "System.IO.StreamReader.ReadToEndAsync", "does": "readsStream" },
+    { "method": "System.IO.StreamReader.ReadAllLinesAsync", "does": "readsStream" },
+    { "method": "System.IO.Stream.CopyTo", "does": "readsStream" },
+    { "method": "System.IO.Stream.CopyToAsync", "does": "readsStream" },
+    { "method": "System.IO.StreamReader.ReadLine", "does": "readsPart" },
+    { "method": "System.IO.StreamReader.ReadLineAsync", "does": "readsPart" },
+    { "method": "System.IO.StreamReader.Read", "does": "readsPart" },
+    { "method": "System.IO.StreamReader.ReadAsync", "does": "readsPart" },
+    { "method": "System.IO.StreamReader.ReadBlock", "does": "readsPart" },
+    { "method": "System.IO.StreamReader.ReadBlockAsync", "does": "readsPart" },
+
+    // These capture no output.
+    { "method": "System.Diagnostics.Process.Run", "does": "other", "since": ".NET 11" },
+    { "method": "System.Diagnostics.Process.RunAsync", "does": "other", "since": ".NET 11" },
+    { "method": "System.Diagnostics.Process.StartAndForget", "does": "other", "since": ".NET 11" },
+    { "method": "System.Diagnostics.Process.Signal", "does": "other", "since": ".NET 11" },
+    { "method": "System.Diagnostics.Process.TryGetProcessById", "does": "other", "since": ".NET 11" },
+    { "method": "System.Diagnostics.Process.GetProcessById", "does": "other" },
+    { "method": "System.Diagnostics.Process.GetProcesses", "does": "other" },
+    { "method": "System.Diagnostics.Process.GetProcessesByName", "does": "other" },
+    { "method": "System.Diagnostics.Process.GetCurrentProcess", "does": "other" },
+    { "method": "System.Diagnostics.Process.CancelOutputRead", "does": "other" },
+    { "method": "System.Diagnostics.Process.CancelErrorRead", "does": "other" },
+    { "method": "System.Diagnostics.Process.Close", "does": "other" },
+    { "method": "System.Diagnostics.Process.CloseMainWindow", "does": "other" },
+    { "method": "System.Diagnostics.Process.Dispose", "does": "other" },
+    { "method": "System.Diagnostics.Process.EnterDebugMode", "does": "other" },
+    { "method": "System.Diagnostics.Process.LeaveDebugMode", "does": "other" },
+    { "method": "System.Diagnostics.Process.OnExited", "does": "other" },
+    { "method": "System.Diagnostics.Process.Refresh", "does": "other" },
+    { "method": "System.Diagnostics.Process.ToString", "does": "other" },
+    { "method": "System.Diagnostics.Process.WaitForInputIdle", "does": "other" }
+  ]
+}

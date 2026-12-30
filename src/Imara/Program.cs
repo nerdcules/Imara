@@ -9,10 +9,16 @@ const string Usage = """
     Reads TypeScript, JavaScript, C# and Python. Needs no build.
     Exit code: 0 done, 1 with --changed when a copy may have been missed, 2 could not check.
 
-    imara check <solution or project> [--json] [--include-tests]
+    imara check <solution or project> [--json] [--include-tests] [--methods=<file>]
 
     Finds C# methods that run another program in a way that can hang.
     Exit code: 0 no problems, 1 problems found, 2 could not check everything.
+
+    imara methods [<solution or project>] [--json]
+
+    Lists the methods Imara knows that run programs or, for a solution, those it does not know yet, most used first.
+
+    check and methods also read imara.methods.json next to the solution, and --methods=<file>. See the README.
     """;
 
 if (args is ["-h" or "--help"])
@@ -36,7 +42,15 @@ if (args.Where(a => !a.StartsWith('-')).ToList() is ["copies", var folder] && op
     return Imara.Copies.CopiesCommand.Run(Path.GetFullPath(folder), since, options.Contains("--json"), options.Contains("--all"), Console.Out, Console.Error);
 }
 
-if (args.Where(a => !a.StartsWith('-')).ToList() is not ["check", var path] || options.Any(o => o is not ("--json" or "--include-tests")))
+var words = args.Where(a => !a.StartsWith('-')).ToList();
+var file = options.LastOrDefault(o => o.StartsWith("--methods=", StringComparison.Ordinal))?["--methods=".Length..];
+options.RemoveAll(o => o.StartsWith("--methods=", StringComparison.Ordinal));
+if (words is ["methods"] && options.Count == 0)
+{
+    return Load(null) is { } all ? Print(MethodsCommand.ToText(all)) : 2;
+}
+
+if (words is not ["check" or "methods", var path] || file == "" || options.Any(o => o != "--json" && (o != "--include-tests" || words[0] != "check")))
 {
     Console.Error.WriteLine(Usage);
     return 2;
@@ -49,10 +63,36 @@ if (!File.Exists(target) || Path.GetExtension(target).ToLowerInvariant() is not 
     return 2;
 }
 
+if (Load(Path.GetDirectoryName(target)) is not { } known)
+{
+    return 2;
+}
+
 if (MsBuildSetup.Register("imara") is { } problem)
 {
     Console.Error.WriteLine(problem);
     return 2;
 }
 
-return await CheckCommand.RunAsync(target, options.Contains("--json"), options.Contains("--include-tests"), Console.Out, Console.Error, CancellationToken.None);
+return words[0] == "methods"
+    ? await MethodsCommand.RunAsync(target, options.Contains("--json"), known, Console.Out, Console.Error, CancellationToken.None)
+    : await CheckCommand.RunAsync(target, options.Contains("--json"), options.Contains("--include-tests"), known, Console.Out, Console.Error, CancellationToken.None);
+
+MethodCatalogue? Load(string? folder)
+{
+    try
+    {
+        return MethodCatalogue.Load(folder, file, Console.Error);
+    }
+    catch (InvalidDataException e)
+    {
+        Console.Error.WriteLine(e.Message);
+        return null;
+    }
+}
+
+static int Print(string text)
+{
+    Console.WriteLine(text);
+    return 0;
+}

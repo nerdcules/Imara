@@ -5,7 +5,8 @@ using Microsoft.CodeAnalysis;
 namespace Imara;
 
 /// <summary>What a check found, over the whole solution. <see cref="NotChecked"/> names projects whose references did not load.</summary>
-internal sealed record CheckResult(IReadOnlyList<ProcessSite> Sites, IReadOnlyList<string> NotChecked, int TestProjectsSkipped)
+/// <param name="Suggested">The best method that does the whole job and exists in every project with a problem.</param>
+internal sealed record CheckResult(IReadOnlyList<ProcessSite> Sites, IReadOnlyList<string> NotChecked, int TestProjectsSkipped, KnownMethod? Suggested = null)
 {
     public IEnumerable<ProcessSite> Unsafe => Sites.Where(s => s.Verdict == Verdict.Unsafe);
 
@@ -18,7 +19,7 @@ internal static class CheckCommand
 {
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
-    public static async Task<int> RunAsync(string target, bool json, bool includeTests, TextWriter output, TextWriter error, CancellationToken cancellationToken)
+    public static async Task<int> RunAsync(string target, bool json, bool includeTests, MethodCatalogue known, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
         using var workspace = await SolutionLoader.OpenAsync(target, error.WriteLine, cancellationToken);
         var projects = workspace.CurrentSolution.Projects.Where(p => p.Language == LanguageNames.CSharp).ToList();
@@ -28,14 +29,16 @@ internal static class CheckCommand
             return 2;
         }
 
-        var result = await CheckAsync(projects, includeTests, cancellationToken);
+        var result = await CheckAsync(projects, includeTests, cancellationToken, known);
         var root = Path.GetDirectoryName(target)!;
         output.WriteLine(json ? ToJson(result, root) : ToText(result, root));
         return result.ExitCode;
     }
 
-    internal static async Task<CheckResult> CheckAsync(IEnumerable<Project> projects, bool includeTests, CancellationToken cancellationToken)
+    internal static async Task<CheckResult> CheckAsync(IEnumerable<Project> projects, bool includeTests, CancellationToken cancellationToken, MethodCatalogue? methods = null)
     {
+        var known = methods ?? MethodCatalogue.BuiltIn;
+        List<KnownMethod>? suggestions = null;
         // A file can belong to several projects or target frameworks; it counts once.
         var sites = new Dictionary<(string, int), ProcessSite>();
         var notChecked = new List<string>();
@@ -54,10 +57,15 @@ internal static class CheckCommand
                 continue;
             }
 
-            if (ProcessRule.Check(compilation, cancellationToken) is not { } found)
+            if (ProcessRule.Check(compilation, cancellationToken, known) is not { } found)
             {
                 notChecked.Add(project.Name);
                 continue;
+            }
+
+            if (found.Any(s => s.Verdict == Verdict.Unsafe))
+            {
+                suggestions = [.. known.Suggestions(compilation).Where(s => suggestions?.Contains(s) != false)];
             }
 
             foreach (var site in found)
@@ -66,7 +74,7 @@ internal static class CheckCommand
             }
         }
 
-        return new CheckResult([.. sites.Values.OrderBy(s => s.File, StringComparer.OrdinalIgnoreCase).ThenBy(s => s.Line)], notChecked, skipped);
+        return new CheckResult([.. sites.Values.OrderBy(s => s.File, StringComparer.OrdinalIgnoreCase).ThenBy(s => s.Line)], notChecked, skipped, suggestions?.FirstOrDefault());
     }
 
     private static bool IsTestProject(Compilation compilation) => compilation.ReferencedAssemblyNames.Any(a =>
@@ -96,6 +104,7 @@ internal static class CheckCommand
             text.WriteLine();
             text.WriteLine(safe.Count > 0
                 ? "These methods already do it safely. Reuse one instead of writing another:"
+                : result.Suggested is { } suggested ? $"No method here does it safely yet. {suggested.ShortName} does all of it in one call{(suggested.Limit == LimitedBy.Always ? "" : ", if you give it a time limit")}."
                 : "No method here does it safely yet. Write one shared helper that reads both streams while it waits with a time limit.");
             foreach (var site in safe)
             {
@@ -142,6 +151,7 @@ internal static class CheckCommand
         Sites = result.Sites.Select(s => new { File = Relative(s, root), s.Line, s.Method, Verdict = s.Verdict.ToString(), s.Problems, s.Reason }),
         result.NotChecked,
         result.TestProjectsSkipped,
+        Suggested = result.Suggested?.Method,
     }, Json);
 
     private static string At(ProcessSite site, string root) => $"{Relative(site, root)}:{site.Line}";

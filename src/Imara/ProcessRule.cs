@@ -1,6 +1,7 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Operations;
 
 namespace Imara;
 
@@ -33,11 +34,13 @@ internal static partial class ProcessRule
     private const string LimitTooLate = "The time limit starts only after all output has been read, so a stuck program is never stopped.";
     private const string NoLimit = "Nothing limits how long it waits, so a stuck program blocks it for good.";
     private const string LimitNotUsed = "When its time limit runs out, it does not stop the program, but goes on to wait for it without a limit.";
+    private const string CallerDecides = "The caller decides when it stops waiting.";
     private const string NoLimitOnOnePath = "On one path, nothing limits how long it waits, so a stuck program blocks it for good.";
 
     /// <summary>Null when the compilation has no <c>System.Diagnostics.Process</c>: its references did not load, so silence would mean nothing.</summary>
-    public static IReadOnlyList<ProcessSite>? Check(Compilation compilation, CancellationToken cancellationToken = default)
+    public static IReadOnlyList<ProcessSite>? Check(Compilation compilation, CancellationToken cancellationToken = default, MethodCatalogue? methods = null)
     {
+        var known = methods ?? MethodCatalogue.BuiltIn;
         var process = compilation.GetTypeByMetadataName("System.Diagnostics.Process");
         var startInfo = compilation.GetTypeByMetadataName("System.Diagnostics.ProcessStartInfo");
         if (process is null || startInfo is null)
@@ -52,11 +55,16 @@ internal static partial class ProcessRule
             var sites = new List<ProcessSite>();
             var root = tree.GetRoot(cancellationToken);
             var model = compilation.GetSemanticModel(tree);
-            var starts = root.DescendantNodes().OfType<InvocationExpressionSyntax>()
-                .Where(call => NameOf(call) == "Start" && Is(model.GetSymbolInfo(call, cancellationToken).Symbol, process));
-            foreach (var group in starts.GroupBy(BodyOf))
+            var calls = root.DescendantNodes().OfType<InvocationExpressionSyntax>().Where(call => known.MayRunAProgram(NameOf(call)))
+                .Select(call => (Call: call, Method: model.GetSymbolInfo(call, cancellationToken).Symbol is IMethodSymbol method ? known.Find(method) : null)).ToList();
+            foreach (var group in calls.Where(c => c.Method?.Does == Does.Starts).GroupBy(c => BodyOf(c.Call)))
             {
-                sites.Add(new Reader(model, process, startInfo, cancellationToken).Read(group.Key, group.First()));
+                sites.Add(new Reader(model, process, startInfo, known, cancellationToken).Read(group.Key, group.First().Call));
+            }
+
+            foreach (var (call, method) in calls.Where(c => c.Method?.Does == Does.Runs))
+            {
+                sites.Add(new Reader(model, process, startInfo, known, cancellationToken).ReadRun(BodyOf(call), call, method!));
             }
 
             return sites;
@@ -101,9 +109,10 @@ internal static partial class ProcessRule
     /// <summary>A read that was started and kept as a task.</summary>
     private sealed record ReadTask(string Stream, Limit Limit, bool ToEnd, ISymbol? Program);
 
-    private sealed partial class Reader(SemanticModel model, INamedTypeSymbol process, INamedTypeSymbol startInfo, CancellationToken cancellationToken)
+    private sealed partial class Reader(SemanticModel model, INamedTypeSymbol process, INamedTypeSymbol startInfo, MethodCatalogue known, CancellationToken cancellationToken)
     {
         private static readonly string[] Streams = ["Output", "Error"];
+        private static readonly string[] TimeWords = ["time", "milli", "second", "limit"];
 
         private readonly HashSet<string> _redirected = [];
         private readonly Dictionary<string, SyntaxNode> _firstRead = [];
@@ -144,6 +153,22 @@ internal static partial class ProcessRule
             return new ProcessSite(line.Path, line.StartLinePosition.Line + 1, Display(body), verdict, problems, verdict == Verdict.NotJudged ? reason : null);
         }
 
+        /// <summary>A call that does the whole job, so all that can be missing is the time limit.</summary>
+        public ProcessSite ReadRun(SyntaxNode body, InvocationExpressionSyntax call, KnownMethod method)
+        {
+            (_body, _start) = (body, call);
+            var limit = method.Limit == LimitedBy.Always ? Limit.Set : LimitOfRun(call);
+            if (limit != Limit.Set && IsAsync(method.Name))
+            {
+                limit = BlocksOn(call, limit) ?? Limit.Elsewhere;
+            }
+
+            var line = call.GetLocation().GetLineSpan();
+            return new ProcessSite(line.Path, line.StartLinePosition.Line + 1, Display(body),
+                limit switch { Limit.Set => Verdict.Safe, Limit.None => Verdict.Unsafe, _ => Verdict.NotJudged },
+                limit == Limit.None ? [NoLimit] : [], limit == Limit.Elsewhere ? CallerDecides : null);
+        }
+
         private string? WhyNotJudged() =>
             _redirected.Count == 0 ? "Whether it captures the output is decided elsewhere."
             : _keptInMember ? "The program is kept in a field, so other methods read or stop it."
@@ -152,7 +177,7 @@ internal static partial class ProcessRule
             : _onlyStoppedAlongside || (_killedAlongside && !_blocks.Any(b => b.Limit == Limit.Set)) ? "Something that runs alongside stops the program, which this check does not follow."
             : _blocks.Any(b => b.Limit == Limit.Set && b.Waits && WaitsAgain(b.Node)) ? "It waits again and again in a loop, and this check does not follow what ends the loop."
             : _unclear ? "It is not clear what happens when the time limit runs out."
-            : _callerDecides ? "The caller decides when it stops waiting."
+            : _callerDecides ? CallerDecides
             : !_blocks.Any(b => b.Limit == Limit.Set) ? _blocks.All(b => HasAlreadyExited(b.Node)) ? "Nothing here waits for the program." : "It is not clear what ends the wait."
             : !_redirected.All(_emptied.Contains) ? "It stops reading before the output ends."
             : _writesInput ? "It writes input with no time limit, which can block if the program does not read it."
@@ -184,7 +209,7 @@ internal static partial class ProcessRule
                     {
                         _streamLocals[local] = kept;
                     }
-                    else if (initial is InvocationExpressionSyntax read && ReadBy(read) is { } started && Symbol(read) is IMethodSymbol { Name: var name } && name.EndsWith("Async", StringComparison.Ordinal))
+                    else if (initial is InvocationExpressionSyntax read && ReadBy(read) is { } started && Symbol(read) is IMethodSymbol { Name: var name } && IsAsync(name))
                     {
                         _readTasks[local] = new ReadTask(started, LimitOf(read), ReadsToEnd(read), ProgramOf(read));
                     }
@@ -248,28 +273,44 @@ internal static partial class ProcessRule
             _killedAlongside |= IsKill(call) && RunsAlongside(call);
             _writesInput |= WritesInputUnlimited(call);
 
-            if ((Is(method, process) || ReadBy(call) is not null) && ProgramOf(call) is { } program)
+            var does = known.Find(method)?.Does;
+            var isRead = does is Does.ReadsOutput or Does.ReadsError or Does.ReadsBoth;
+            if ((Is(method, process) || isRead || does == Does.Waits || ReadBy(call) is not null) && ProgramOf(call) is { } program)
             {
                 _programs.Add(program);
             }
 
-            if (Is(method, process))
+            if (isRead)
             {
-                switch (method.Name)
+                var streams = does switch { Does.ReadsOutput => ["Output"], Does.ReadsError => ["Error"], _ => Streams };
+                if (method.Name.StartsWith("Begin", StringComparison.Ordinal))
                 {
-                    case "BeginOutputReadLine":
-                        NoteRead("Output", call, true);
-                        break;
-                    case "BeginErrorReadLine":
-                        NoteRead("Error", call, true);
-                        break;
-                    case "WaitForExit" when !RunsAlongside(call):
+                    foreach (var begun in streams)
+                    {
+                        NoteRead(begun, call, true); // it only starts the reading
+                    }
+                }
+                else if ((IsAsync(method.Name) ? BlocksOn(call, LimitOf(call)) : LimitOf(call)) is { } limit)
+                {
+                    foreach (var read in streams)
+                    {
+                        NoteRead(read, call, true);
+                    }
+
+                    AddRead(call, limit, streams.Length == 1 ? streams[0] : null, program: ProgramOf(call));
+                }
+            }
+            else if (does == Does.Waits)
+            {
+                switch (IsAsync(method.Name))
+                {
+                    case false when !RunsAlongside(call):
                         _blocks.Add(new Block(call, LimitOf(call), IsRead: false, null, Program: ProgramOf(call)));
                         break;
-                    case "WaitForExit" when TaskAround(call) is { } run && BlocksOn(run, Limit.None) is { } limit:
+                    case false when TaskAround(call) is { } run && BlocksOn(run, Limit.None) is { } limit:
                         _blocks.Add(new Block(run, limit, IsRead: false, null, Program: ProgramOf(call)));
                         break;
-                    case "WaitForExitAsync" when !RunsAlongside(call):
+                    case true when !RunsAlongside(call):
                         // A wait that is not awaited here may be raced against a timer, which this does not follow.
                         var ends = BlocksOn(call, LimitOf(call));
                         _blocks.Add(new Block(call, ends ?? Limit.Elsewhere, IsRead: false, null, Program: ProgramOf(call), Waits: ends is not null));
@@ -278,8 +319,7 @@ internal static partial class ProcessRule
             }
             else if (ReadBy(call) is { } stream)
             {
-                var async = method.Name.EndsWith("Async", StringComparison.Ordinal);
-                if ((async ? BlocksOn(call, LimitOf(call)) : Limit.None) is { } limit)
+                if ((IsAsync(method.Name) ? BlocksOn(call, LimitOf(call)) : Limit.None) is { } limit)
                 {
                     AddRead(call, limit, stream, ReadsToEnd(call), ProgramOf(call));
                 }
@@ -302,7 +342,7 @@ internal static partial class ProcessRule
             var parts = whenAll.ArgumentList.DescendantNodes().Select(Limit? (n) => n switch
             {
                 SimpleNameSyntax name when Symbol(name) is { } s && _readTasks.TryGetValue(s, out var task) => task.Limit,
-                InvocationExpressionSyntax call when NameOf(call) == "WaitForExitAsync" || ReadBy(call) is not null => LimitOf(call),
+                InvocationExpressionSyntax call when ReadBy(call) is not null || DoneBy(call) is Does.Waits or Does.ReadsBoth or Does.ReadsOutput or Does.ReadsError => LimitOf(call),
                 _ => null,
             }).OfType<Limit>().ToList();
             return parts.Contains(Limit.None) ? Limit.None : parts.Contains(Limit.Elsewhere) ? Limit.Elsewhere : Limit.Set;
@@ -325,7 +365,7 @@ internal static partial class ProcessRule
 
         /// <summary>False for one line or block read outside a loop: the rest of the stream stays unread.</summary>
         private bool ReadsToEnd(InvocationExpressionSyntax read) =>
-            NameOf(read) is not ("ReadLine" or "Read" or "ReadBlock" or "ReadLineAsync" or "ReadAsync" or "ReadBlockAsync")
+            known.StreamRead(NameOf(read))?.Does != Does.ReadsPart
             || read.Ancestors().TakeWhile(a => a != _body).Any(a => a is WhileStatementSyntax or DoStatementSyntax or ForStatementSyntax or CommonForEachStatementSyntax);
 
         private bool InSingleRead(SyntaxNode name) =>
@@ -518,7 +558,11 @@ internal static partial class ProcessRule
         private bool RunsAlongside(SyntaxNode node) =>
             node.Ancestors().TakeWhile(a => a != _body).Any(a => a is AnonymousFunctionExpressionSyntax && !a.Span.Contains(_start.Span));
 
-        private static bool BlocksHere(InvocationExpressionSyntax wait) => NameOf(wait) == "WaitForExit" || BlocksOn(wait, Limit.None, static _ => null) is not null;
+        private static bool IsAsync(string? name) => name?.EndsWith("Async", StringComparison.Ordinal) == true;
+
+        private Does? DoneBy(InvocationExpressionSyntax call) => Symbol(call) is IMethodSymbol method ? known.Find(method)?.Does : null;
+
+        private bool BlocksHere(InvocationExpressionSyntax wait) => (DoneBy(wait) == Does.Waits && !IsAsync(NameOf(wait))) || BlocksOn(wait, Limit.None, static _ => null) is not null;
 
         private Limit? BlocksOn(ExpressionSyntax task, Limit limit) => BlocksOn(task, limit, LimitOf);
 
@@ -568,6 +612,12 @@ internal static partial class ProcessRule
             call.ArgumentList.Arguments.Where(a => ReadBy(call) is null || IsToken(a.Expression))
                 .Select(a => LimitOf(a.Expression)).FirstOrDefault(l => l is not null) ?? Limit.None;
 
+        /// <summary>A bare number is a limit only if its parameter says so: it may as well be a number of retries.</summary>
+        private Limit LimitOfRun(InvocationExpressionSyntax call) =>
+            call.ArgumentList.Arguments.Where(a => model.GetTypeInfo(a.Expression, cancellationToken).ConvertedType?.SpecialType != SpecialType.System_Int32
+                    || (model.GetOperation(a, cancellationToken) is IArgumentOperation { Parameter.Name: var name } && TimeWords.Any(w => name.Contains(w, StringComparison.OrdinalIgnoreCase))))
+                .Select(a => LimitOf(a.Expression)).FirstOrDefault(l => l is not null) ?? Limit.None;
+
         /// <summary>Null when the argument is neither a time nor a token.</summary>
         private Limit? LimitOf(ExpressionSyntax argument)
         {
@@ -578,9 +628,12 @@ internal static partial class ProcessRule
                 return LimitOfToken(argument);
             }
 
+            var optional = type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T };
+            type = optional ? ((INamedTypeSymbol)type!).TypeArguments[0] : type;
             return type is { SpecialType: SpecialType.System_Int32 } or { Name: "TimeSpan" }
-                ? model.GetConstantValue(argument, cancellationToken) is { Value: -1 } || symbol?.Name == "InfiniteTimeSpan" ? Limit.None
-                    : symbol is IParameterSymbol { HasExplicitDefaultValue: true, ExplicitDefaultValue: -1 } || IsSetElsewhere(symbol) ? Limit.Elsewhere
+                ? (optional && argument is LiteralExpressionSyntax { RawKind: (int)SyntaxKind.NullLiteralExpression or (int)SyntaxKind.DefaultLiteralExpression })
+                    || model.GetConstantValue(argument, cancellationToken) is { Value: -1 } || symbol?.Name == "InfiniteTimeSpan" ? Limit.None
+                    : symbol is IParameterSymbol { HasExplicitDefaultValue: true, ExplicitDefaultValue: -1 or null } || IsSetElsewhere(symbol) ? Limit.Elsewhere
                     : Limit.Set
                 : null;
         }
@@ -605,9 +658,7 @@ internal static partial class ProcessRule
 
         /// <summary>The stream that this call reads, when it is a read of a captured stream.</summary>
         private string? ReadBy(InvocationExpressionSyntax call) =>
-            NameOf(call) is "ReadToEnd" or "ReadLine" or "Read" or "ReadBlock" or "CopyTo"
-                or "ReadToEndAsync" or "ReadLineAsync" or "ReadAsync" or "ReadBlockAsync" or "ReadAllLinesAsync" or "CopyToAsync"
-            && call.Expression is MemberAccessExpressionSyntax { Expression: var stream } ? StreamOf(stream) : null;
+            known.StreamRead(NameOf(call)) is not null && call.Expression is MemberAccessExpressionSyntax { Expression: var stream } ? StreamOf(stream) : null;
 
         private string? StreamOf(ExpressionSyntax expression) => expression switch
         {

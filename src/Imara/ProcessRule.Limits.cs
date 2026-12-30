@@ -50,8 +50,9 @@ internal static partial class ProcessRule
                 || (kept.Count > 0 && around.DescendantNodes().OfType<InvocationExpressionSyntax>().Any(c => !_body.Span.Contains(c.Span) && KilledBy(c) is { } killed && kept.Contains(killed)));
         }
 
-        /// <summary>The variable in <c>p.Kill()</c> or <c>p?.Kill()</c>.</summary>
-        private ISymbol? KilledBy(InvocationExpressionSyntax call) => NameOf(call)?.StartsWith("Kill", StringComparison.Ordinal) != true ? null
+        /// <summary>The variable in <c>p.Kill()</c>, <c>p?.Kill()</c> or, for a known method, <c>KillTree(p)</c>.</summary>
+        private ISymbol? KilledBy(InvocationExpressionSyntax call) => !Stops(call) ? null
+            : StoppedArgument(call) is { } given ? Symbol(given)
             : call.Expression switch
             {
                 MemberAccessExpressionSyntax member => Symbol(member.Expression),
@@ -72,8 +73,14 @@ internal static partial class ProcessRule
         private static bool HasAlreadyExited(SyntaxNode wait) => wait.Ancestors().OfType<IfStatementSyntax>()
             .Any(i => i.Statement.Span.Contains(wait.Span) && i.Condition is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "HasExited" });
 
-        private bool IsKill(InvocationExpressionSyntax call) => NameOf(call)?.StartsWith("Kill", StringComparison.Ordinal) == true
-            && call.Expression is MemberAccessExpressionSyntax { Expression: var killed } && IsProcess(killed);
+        /// <summary>Any "Kill…" counts, because many projects have their own version of it.</summary>
+        private bool Stops(InvocationExpressionSyntax call) => NameOf(call)?.StartsWith("Kill", StringComparison.Ordinal) == true || DoneBy(call) == Does.Stops;
+
+        private bool IsKill(InvocationExpressionSyntax call) => Stops(call)
+            && ((call.Expression is MemberAccessExpressionSyntax { Expression: var killed } && IsProcess(killed)) || StoppedArgument(call) is not null);
+
+        private ExpressionSyntax? StoppedArgument(InvocationExpressionSyntax call) =>
+            DoneBy(call) == Does.Stops ? call.ArgumentList.Arguments.Select(a => a.Expression).FirstOrDefault(IsProcess) : null;
 
         /// <summary><c>if (!p.HasExited) return;</c></summary>
         private bool LeavesIfStillRunning(IfStatementSyntax choice) =>
@@ -212,7 +219,7 @@ internal static partial class ProcessRule
                 return false;
             }
 
-            return (!name.EndsWith("Async", StringComparison.Ordinal) || BlocksOn(call, Limit.None) is not null)
+            return (!IsAsync(name) || BlocksOn(call, Limit.None) is not null)
                 && !(writes && given.All(a => model.GetConstantValue(a.Expression, cancellationToken).HasValue));
         }
 

@@ -19,9 +19,18 @@ internal enum Verdict
     NotApplicable,
 }
 
-/// <summary>One method that starts a program, and what is wrong with how it does so.</summary>
+internal enum Job
+{
+    /// <summary>Runs a program and captures its output.</summary>
+    Program,
+
+    /// <summary>Downloads something as a stream.</summary>
+    Download,
+}
+
+/// <summary>One method that starts a program or a download, and what is wrong with how it does so.</summary>
 /// <param name="Reason">Why it is not judged; null for every other verdict.</param>
-internal sealed record ProcessSite(string File, int Line, string Method, Verdict Verdict, IReadOnlyList<string> Problems, string? Reason = null);
+internal sealed record CheckedMethod(string File, int Line, string Method, Verdict Verdict, IReadOnlyList<string> Problems, string? Reason = null, Job Job = Job.Program);
 
 /// <summary>
 /// Finds the methods that start a program and capture its output, and checks the two things such copies tend to
@@ -38,7 +47,7 @@ internal static partial class ProcessRule
     private const string NoLimitOnOnePath = "On one path, nothing limits how long it waits, so a stuck program blocks it for good.";
 
     /// <summary>Null when the compilation has no <c>System.Diagnostics.Process</c>: its references did not load, so silence would mean nothing.</summary>
-    public static IReadOnlyList<ProcessSite>? Check(Compilation compilation, CancellationToken cancellationToken = default, MethodCatalogue? methods = null)
+    public static IReadOnlyList<CheckedMethod>? Check(Compilation compilation, CancellationToken cancellationToken = default, MethodCatalogue? methods = null)
     {
         var known = methods ?? MethodCatalogue.BuiltIn;
         var process = compilation.GetTypeByMetadataName("System.Diagnostics.Process");
@@ -50,9 +59,9 @@ internal static partial class ProcessRule
 
         return [.. compilation.SyntaxTrees.AsParallel().AsOrdered().WithCancellation(cancellationToken).SelectMany(InTree)];
 
-        List<ProcessSite> InTree(SyntaxTree tree)
+        List<CheckedMethod> InTree(SyntaxTree tree)
         {
-            var sites = new List<ProcessSite>();
+            var sites = new List<CheckedMethod>();
             var root = tree.GetRoot(cancellationToken);
             var model = compilation.GetSemanticModel(tree);
             var calls = root.DescendantNodes().OfType<InvocationExpressionSyntax>().Where(call => known.MayRunAProgram(NameOf(call)))
@@ -71,7 +80,7 @@ internal static partial class ProcessRule
         }
     }
 
-    private static string? NameOf(InvocationExpressionSyntax call) => call.Expression switch
+    internal static string? NameOf(InvocationExpressionSyntax call) => call.Expression switch
     {
         MemberAccessExpressionSyntax member => member.Name.Identifier.ValueText,
         MemberBindingExpressionSyntax binding => binding.Name.Identifier.ValueText,
@@ -81,24 +90,23 @@ internal static partial class ProcessRule
 
     private static bool Is(ISymbol? symbol, INamedTypeSymbol type) => SymbolEqualityComparer.Default.Equals(symbol?.ContainingType, type);
 
+    internal static string Display(SemanticModel model, SyntaxNode body, CancellationToken cancellationToken)
+    {
+        var symbol = body is CompilationUnitSyntax ? null : model.GetDeclaredSymbol(body, cancellationToken);
+        return symbol switch
+        {
+            null => "top-level code",
+            { ContainingType: { } type } => $"{type.Name}.{symbol.Name}",
+            _ => symbol.Name,
+        };
+    }
+
     /// <summary>The method, accessor, local function or top-level program around a node. A lambda belongs to the method that holds it.</summary>
-    private static SyntaxNode BodyOf(SyntaxNode node) => node.Ancestors().First(IsBody);
+    internal static SyntaxNode BodyOf(SyntaxNode node) => node.Ancestors().First(IsBody);
 
     private static bool IsBody(SyntaxNode node) =>
         node is BaseMethodDeclarationSyntax or LocalFunctionStatementSyntax or AccessorDeclarationSyntax
             or BasePropertyDeclarationSyntax or BaseFieldDeclarationSyntax or CompilationUnitSyntax;
-
-    /// <summary>What ends a wait or a read if the program does not.</summary>
-    private enum Limit
-    {
-        None,
-
-        /// <summary>A time limit that this method sets.</summary>
-        Set,
-
-        /// <summary>A token or task whose end is decided elsewhere.</summary>
-        Elsewhere,
-    }
 
     /// <summary>A point where the method stops until the program ends (<see cref="Stream"/> is null) or a stream does.</summary>
     /// <param name="ToEnd">False for a read of a single line or block, which does not wait for the stream to end.</param>
@@ -123,6 +131,7 @@ internal static partial class ProcessRule
         private readonly HashSet<string> _emptied = [];
         private readonly HashSet<ISymbol> _programs = new(SymbolEqualityComparer.Default);
         private SyntaxNode _body = null!;
+        private TimeLimits _limits = null!;
         private SyntaxNode _start = null!;
         private bool _writesInput;
         private bool _handedOn;
@@ -134,9 +143,9 @@ internal static partial class ProcessRule
         private bool _killedAlongside;
         private bool _onlyStoppedAlongside;
 
-        public ProcessSite Read(SyntaxNode body, SyntaxNode start)
+        public CheckedMethod Read(SyntaxNode body, SyntaxNode start)
         {
-            (_body, _start) = (body, start);
+            (_body, _start, _limits) = (body, start, new TimeLimits(model, body, cancellationToken));
             var nodes = body.DescendantNodes(child => child == body || !IsBody(child)).ToList();
             foreach (var node in nodes)
             {
@@ -150,13 +159,13 @@ internal static partial class ProcessRule
                 : reason is not null ? Verdict.NotJudged
                 : Verdict.Safe;
             var line = start.GetLocation().GetLineSpan();
-            return new ProcessSite(line.Path, line.StartLinePosition.Line + 1, Display(body), verdict, problems, verdict == Verdict.NotJudged ? reason : null);
+            return new CheckedMethod(line.Path, line.StartLinePosition.Line + 1, Display(model, body, cancellationToken), verdict, problems, verdict == Verdict.NotJudged ? reason : null);
         }
 
         /// <summary>A call that does the whole job, so all that can be missing is the time limit.</summary>
-        public ProcessSite ReadRun(SyntaxNode body, InvocationExpressionSyntax call, KnownMethod method)
+        public CheckedMethod ReadRun(SyntaxNode body, InvocationExpressionSyntax call, KnownMethod method)
         {
-            (_body, _start) = (body, call);
+            (_body, _start, _limits) = (body, call, new TimeLimits(model, body, cancellationToken));
             var limit = method.Limit == LimitedBy.Always ? Limit.Set : LimitOfRun(call);
             if (limit != Limit.Set && IsAsync(method.Name))
             {
@@ -164,7 +173,7 @@ internal static partial class ProcessRule
             }
 
             var line = call.GetLocation().GetLineSpan();
-            return new ProcessSite(line.Path, line.StartLinePosition.Line + 1, Display(body),
+            return new CheckedMethod(line.Path, line.StartLinePosition.Line + 1, Display(model, body, cancellationToken),
                 limit switch { Limit.Set => Verdict.Safe, Limit.None => Verdict.Unsafe, _ => Verdict.NotJudged },
                 limit == Limit.None ? [NoLimit] : [], limit == Limit.Elsewhere ? CallerDecides : null);
         }
@@ -562,50 +571,11 @@ internal static partial class ProcessRule
 
         private Does? DoneBy(InvocationExpressionSyntax call) => Symbol(call) is IMethodSymbol method ? known.Find(method)?.Does : null;
 
-        private bool BlocksHere(InvocationExpressionSyntax wait) => (DoneBy(wait) == Does.Waits && !IsAsync(NameOf(wait))) || BlocksOn(wait, Limit.None, static _ => null) is not null;
+        private bool BlocksHere(InvocationExpressionSyntax wait) => (DoneBy(wait) == Does.Waits && !IsAsync(NameOf(wait))) || TimeLimits.BlocksOn(wait, Limit.None, static _ => null) is not null;
 
-        private Limit? BlocksOn(ExpressionSyntax task, Limit limit) => BlocksOn(task, limit, LimitOf);
+        private Limit? BlocksOn(ExpressionSyntax task, Limit limit) => TimeLimits.BlocksOn(task, limit, _limits.Of);
 
-        /// <summary>The limit under which the method waits for this task on the spot, or null when it only keeps or passes on the task.</summary>
-        private static Limit? BlocksOn(ExpressionSyntax task, Limit limit, Func<ExpressionSyntax, Limit?> limitOf)
-        {
-            SyntaxNode node = task;
-            while (true)
-            {
-                switch (node.Parent)
-                {
-                    case ParenthesizedExpressionSyntax parenthesized:
-                        node = parenthesized;
-                        continue;
-                    case AwaitExpressionSyntax:
-                    case CommonForEachStatementSyntax { AwaitKeyword.RawKind: not 0 } each when each.Expression == node:
-                        return limit;
-                    case MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Result" }:
-                        return limit;
-                    case MemberAccessExpressionSyntax { Parent: InvocationExpressionSyntax call } member when member.Expression == node:
-                        var given = call.ArgumentList.Arguments.Select(a => limitOf(a.Expression)).FirstOrDefault(l => l is not null);
-                        switch (member.Name.Identifier.ValueText)
-                        {
-                            case "GetResult":
-                                return limit;
-                            case "Wait":
-                                return given ?? limit;
-                            case "WaitAsync":
-                                limit = given ?? limit;
-                                node = call;
-                                continue;
-                            case "ConfigureAwait" or "GetAwaiter":
-                                node = call;
-                                continue;
-                            default:
-                                return null;
-                        }
-
-                    default:
-                        return null;
-                }
-            }
-        }
+        private Limit? LimitOf(ExpressionSyntax argument) => _limits.Of(argument);
 
         /// <summary>The limit a call is given: a time, or a token. The numbers given to a read are sizes.</summary>
         private Limit LimitOf(InvocationExpressionSyntax call) =>
@@ -617,44 +587,6 @@ internal static partial class ProcessRule
             call.ArgumentList.Arguments.Where(a => model.GetTypeInfo(a.Expression, cancellationToken).ConvertedType?.SpecialType != SpecialType.System_Int32
                     || (model.GetOperation(a, cancellationToken) is IArgumentOperation { Parameter.Name: var name } && TimeWords.Any(w => name.Contains(w, StringComparison.OrdinalIgnoreCase))))
                 .Select(a => LimitOf(a.Expression)).FirstOrDefault(l => l is not null) ?? Limit.None;
-
-        /// <summary>Null when the argument is neither a time nor a token.</summary>
-        private Limit? LimitOf(ExpressionSyntax argument)
-        {
-            var symbol = Symbol(argument);
-            var type = model.GetTypeInfo(argument, cancellationToken).ConvertedType;
-            if (type?.Name == "CancellationToken")
-            {
-                return LimitOfToken(argument);
-            }
-
-            var optional = type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T };
-            type = optional ? ((INamedTypeSymbol)type!).TypeArguments[0] : type;
-            return type is { SpecialType: SpecialType.System_Int32 } or { Name: "TimeSpan" }
-                ? (optional && argument is LiteralExpressionSyntax { RawKind: (int)SyntaxKind.NullLiteralExpression or (int)SyntaxKind.DefaultLiteralExpression })
-                    || model.GetConstantValue(argument, cancellationToken) is { Value: -1 } || symbol?.Name == "InfiniteTimeSpan" ? Limit.None
-                    : symbol is IParameterSymbol { HasExplicitDefaultValue: true, ExplicitDefaultValue: -1 or null } || IsSetElsewhere(symbol) ? Limit.Elsewhere
-                    : Limit.Set
-                : null;
-        }
-
-        /// <summary>A field or property that is given no value where it is declared, or one that means "never".</summary>
-        private bool IsSetElsewhere(ISymbol? symbol)
-        {
-            if (symbol is not (IFieldSymbol { HasConstantValue: false } or IPropertySymbol) || symbol.ContainingNamespace?.Name == "System")
-            {
-                return false;
-            }
-
-            SyntaxNode? value = symbol.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken) switch
-            {
-                VariableDeclaratorSyntax field => field.Initializer?.Value,
-                PropertyDeclarationSyntax property => property.Initializer?.Value ?? property.ExpressionBody?.Expression,
-                _ => null,
-            };
-            return value is null || value.DescendantNodesAndSelf().Any(n => n is PrefixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.UnaryMinusExpression }
-                or IdentifierNameSyntax { Identifier.ValueText: "Infinite" or "InfiniteTimeSpan" });
-        }
 
         /// <summary>The stream that this call reads, when it is a read of a captured stream.</summary>
         private string? ReadBy(InvocationExpressionSyntax call) =>
@@ -675,16 +607,5 @@ internal static partial class ProcessRule
 
         private bool IsProcess(ExpressionSyntax expression) =>
             SymbolEqualityComparer.Default.Equals(model.GetTypeInfo(expression, cancellationToken).Type, process);
-
-        private string Display(SyntaxNode body)
-        {
-            var symbol = body is CompilationUnitSyntax ? null : model.GetDeclaredSymbol(body, cancellationToken);
-            return symbol switch
-            {
-                null => "top-level code",
-                { ContainingType: { } type } => $"{type.Name}.{symbol.Name}",
-                _ => symbol.Name,
-            };
-        }
     }
 }

@@ -9,7 +9,7 @@ public sealed class ProcessLimitTests
     private const string All = " return o.Result + e.Result;";
     private const string Timed = "using var c = new CancellationTokenSource(5000); ";
 
-    private static ProcessSite Site(string body) => ProcessRuleTests.Site(body);
+    private static CheckedMethod Site(string body) => ProcessRuleTests.Site(body);
 
     [Theory]
     [InlineData("p.WaitForExit(5000);")]

@@ -53,7 +53,7 @@ public sealed class MethodCatalogueTests
         return compilation;
     }
 
-    private static ProcessSite Site(string body, string? more = null) => Assert.Single(ProcessRule.Check(Compile(body), TestContext.Current.CancellationToken,
+    private static CheckedMethod Site(string body, string? more = null) => Assert.Single(ProcessRule.Check(Compile(body), TestContext.Current.CancellationToken,
         more is null ? null : MethodCatalogue.BuiltIn.With(MethodCatalogue.Parse(more)))!);
 
     private const string Started = "using var p = Process.Start(new ProcessStartInfo(\"git\") { RedirectStandardOutput = true, RedirectStandardError = true });\n";
@@ -127,7 +127,7 @@ public sealed class MethodCatalogueTests
             { "methods": [ { "method": "Shell.Run", "does": "runs", "rank": 0 }, { "method": "Missing.Run", "does": "runs", "rank": -1 } ] }
             """));
         Assert.Equal(["Shell.Run", "Process.RunAndCaptureText", "Process.RunAndCaptureTextAsync"], known.Suggestions(Compile("return null;")).Select(s => s.ShortName));
-        var text = CheckCommand.ToText(new CheckResult([new ProcessSite("/r/a.cs", 1, "A.B", Verdict.Unsafe, ["x"])], [], 0, known.Suggestions(Compile("return null;")).First()), "/r");
+        var text = CheckCommand.ToText(new CheckResult([new CheckedMethod("/r/a.cs", 1, "A.B", Verdict.Unsafe, ["x"])], [], 0, known.Suggestions(Compile("return null;")).First()), "/r");
         Assert.Contains("Shell.Run does all of it in one call, if you give it a time limit.", text);
     }
 

@@ -170,44 +170,6 @@ internal static partial class ProcessRule
             NameOf(call) is { } name && (name.StartsWith("Should", StringComparison.Ordinal) || name is "Assert" or "Be" or "BeTrue"
                 || (call.Expression is MemberAccessExpressionSyntax { Expression: IdentifierNameSyntax { Identifier.ValueText: "Assert" or "ClassicAssert" } } && name is "True" or "IsTrue" or "That"));
 
-        /// <summary>A token is a limit of this method only if the source it comes from is on a timer here.</summary>
-        private Limit LimitOfToken(ExpressionSyntax token, int depth = 0)
-        {
-            var symbol = Symbol(token);
-            if (token is LiteralExpressionSyntax or DefaultExpressionSyntax || symbol is IPropertySymbol { Name: "None" })
-            {
-                return Limit.None;
-            }
-
-            if (depth > 4)
-            {
-                return Limit.Elsewhere;
-            }
-
-            return token is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Token", Expression: var source } && Symbol(source) is ILocalSymbol local ? LimitOfSource(local, depth)
-                : symbol is ILocalSymbol && InitialValue(symbol) is { } initial ? LimitOfToken(initial, depth + 1)
-                : Limit.Elsewhere;
-        }
-
-        private Limit LimitOfSource(ILocalSymbol source, int depth)
-        {
-            var isSet = InitialValue(source) switch
-            {
-                BaseObjectCreationExpressionSyntax { ArgumentList.Arguments: [var delay, ..] } => LimitOf(delay.Expression) == Limit.Set,
-                InvocationExpressionSyntax linked => linked.ArgumentList.Arguments.Any(a =>
-                    model.GetTypeInfo(a.Expression, cancellationToken).Type?.Name == "CancellationToken" && LimitOfToken(a.Expression, depth + 1) == Limit.Set),
-                _ => false,
-            };
-            var declared = source.DeclaringSyntaxReferences.FirstOrDefault()?.Span ?? default;
-            return isSet || _body.DescendantNodes().OfType<InvocationExpressionSyntax>().Any(c => NameOf(c) == "CancelAfter"
-                && c.Expression is MemberAccessExpressionSyntax { Expression: var timed } && SymbolEqualityComparer.Default.Equals(Symbol(timed), source)
-                && LimitOf(c) == Limit.Set && !c.Ancestors().OfType<IfStatementSyntax>().Any(i => !i.Span.Contains(declared)))
-                ? Limit.Set : Limit.Elsewhere;
-        }
-
-        private ExpressionSyntax? InitialValue(ISymbol local) =>
-            (local.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken) as VariableDeclaratorSyntax)?.Initializer?.Value;
-
         /// <summary>Input written on the spot, with neither a token nor a text that is known to be short.</summary>
         private bool WritesInputUnlimited(InvocationExpressionSyntax call)
         {
@@ -231,7 +193,7 @@ internal static partial class ProcessRule
             _ => Symbol(expression) switch
             {
                 IPropertySymbol { Name: "StandardInput" } property => Is(property, process),
-                ILocalSymbol local => InitialValue(local) is { } initial and not IdentifierNameSyntax && IsInput(initial),
+                ILocalSymbol local => _limits.InitialValue(local) is { } initial and not IdentifierNameSyntax && IsInput(initial),
                 _ => false,
             },
         };

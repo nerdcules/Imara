@@ -26,9 +26,9 @@ Exit codes: **0** done, **1** with `--changed` when a copy may have been missed,
 
 The list of copies is dependable. The changes from history are not: on 40 apps it had not seen, 3 of 11 were worth raising, 3 were arguable and 5 were wrong. See `diagnostics/copies-field-test.md`. Tests, generated files and stock shadcn/ui components are left out.
 
-## Programs that can hang
+## Programs and downloads that can hang
 
-This check looks at C# methods that run another program and capture its output. It reports the ones that can hang, and names a method in the same codebase that already does it safely.
+This check looks at C# methods that run another program and capture its output, or that download something as a stream. It reports the ones that can hang, and names a method in the same codebase that already does it safely.
 
 ```bash
 dotnet run --project src/Imara -- check path/to/App.slnx
@@ -44,13 +44,21 @@ Exit codes: **0** no problems, **1** problems found, **2** some code could not b
 
 ### What it reports
 
+For a program:
+
 - A time limit that starts only after all output has been read, so it never applies.
 - No time limit at all.
 - An output stream that is captured but never read, or is read only after the other one, or the program, has ended.
 
+For a download that uses `HttpCompletionOption.ResponseHeadersRead` or `GetStreamAsync`:
+
+- A read with no time limit of its own. `HttpClient.Timeout` and the token given to the request stop counting once the headers are in. If the server then goes silent, the read waits for good.
+
+To fix it, give the reads a token too, from a `CancellationTokenSource` with a time. For small answers, leave out `ResponseHeadersRead` instead.
+
 ### Teaching it new methods
 
-What Imara knows about methods that run programs is in `methods.json`, next to the program. It is read each time Imara runs, so a new method needs no new build. If a method changes how the check itself must reason, that still needs code.
+What Imara knows about methods that run programs or download is in `methods.json`, next to the program. It is read each time Imara runs, so a new method needs no new build. If a method changes how the check itself must reason, that still needs code.
 
 To see what it knows, and which process methods in your code it does not know yet, most used first:
 
@@ -84,6 +92,8 @@ An entry replaces an earlier one for the same method. Imara takes these files at
 - A method that handles several programs is never called safe.
 - .NET 11's `SafeProcessHandle` methods are not checked.
 - It does not check for a program that stops reading its input.
+- For downloads, it knows only `HttpClient`. On 150 open-source projects it had not seen, 60 of its 65 "unsafe" verdicts were real faults, and all 18 "safe" ones were right. It could not judge 194 others, because other code reads the answer or sets the limit: see `diagnostics/download-field-test.md`.
+- On .NET Framework, downloads are not judged.
 
 ## CodeGraph
 

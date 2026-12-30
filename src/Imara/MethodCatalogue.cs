@@ -17,6 +17,11 @@ internal enum Does
     ReadsStream,
     ReadsPart,
     Runs,
+    Downloads,
+    DownloadsStream,
+    OpensBody,
+    ReadsBody,
+    ReadsArgument,
 }
 
 internal enum LimitedBy
@@ -57,6 +62,7 @@ internal sealed class MethodCatalogue
     private readonly Dictionary<string, KnownMethod> _methods = new(StringComparer.Ordinal);
     private readonly Dictionary<string, KnownMethod> _streamReads;
     private readonly HashSet<string> _entryNames;
+    private readonly HashSet<string> _downloadNames;
 
     private MethodCatalogue(IEnumerable<KnownMethod> methods)
     {
@@ -67,6 +73,7 @@ internal sealed class MethodCatalogue
 
         _streamReads = _methods.Values.Where(m => m.Does is Does.ReadsStream or Does.ReadsPart).GroupBy(m => m.Name).ToDictionary(g => g.Key, g => g.Last());
         _entryNames = [.. _methods.Values.Where(m => m.Does is Does.Starts or Does.Runs).Select(m => m.Name)];
+        _downloadNames = [.. _methods.Values.Where(m => m.Does is Does.Downloads or Does.DownloadsStream).Select(m => m.Name)];
     }
 
     private sealed record Contents([property: JsonRequired] IReadOnlyList<KnownMethod> Methods);
@@ -135,6 +142,8 @@ internal sealed class MethodCatalogue
 
     /// <summary>A quick test before the slower look at what a call refers to.</summary>
     public bool MayRunAProgram(string? name) => name is not null && _entryNames.Contains(name);
+
+    public bool MayDownload(string? name) => name is not null && _downloadNames.Contains(name);
 
     /// <summary>Ranked methods that do the whole job and exist for this project, best first.</summary>
     public IEnumerable<KnownMethod> Suggestions(Compilation compilation) => _methods.Values

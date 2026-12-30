@@ -9,6 +9,12 @@
   //        readsStream   reads the stream it is called on, to the end
   //        readsPart     reads one line or block of the stream it is called on
   //        runs          starts, reads everything, waits, and stops the program when the time limit runs out
+  //        downloads     asks for something over HTTP; the client's time limit ends with the headers if the
+  //                      call is given HttpCompletionOption.ResponseHeadersRead
+  //        downloadsStream   the same, and always returns a stream
+  //        opensBody     gives the stream of the answer it is called on
+  //        readsBody     reads all of the answer it is called on
+  //        readsArgument reads all of a stream that it is given
   //        other         nothing that matters here
   // limit: argument      only a time or token passed in the call limits it (the default)
   //        always        it has a time limit of its own
@@ -46,6 +52,38 @@
     { "method": "System.IO.StreamReader.ReadAsync", "does": "readsPart" },
     { "method": "System.IO.StreamReader.ReadBlock", "does": "readsPart" },
     { "method": "System.IO.StreamReader.ReadBlockAsync", "does": "readsPart" },
+    { "method": "System.IO.Stream.ReadByte", "does": "readsPart" },
+    { "method": "System.IO.Stream.ReadExactly", "does": "readsPart" },
+    { "method": "System.IO.Stream.ReadExactlyAsync", "does": "readsPart" },
+    { "method": "System.IO.Stream.ReadAtLeast", "does": "readsPart" },
+    { "method": "System.IO.Stream.ReadAtLeastAsync", "does": "readsPart" },
+
+    { "method": "System.Net.Http.HttpClient.GetAsync", "does": "downloads" },
+    { "method": "System.Net.Http.HttpClient.SendAsync", "does": "downloads" },
+    { "method": "System.Net.Http.HttpClient.Send", "does": "downloads" },
+    { "method": "System.Net.Http.HttpClient.GetStreamAsync", "does": "downloadsStream" },
+    { "method": "System.Net.Http.HttpContent.ReadAsStream", "does": "opensBody" },
+    { "method": "System.Net.Http.HttpContent.ReadAsStreamAsync", "does": "opensBody" },
+    { "method": "System.Net.Http.HttpContent.ReadAsStringAsync", "does": "readsBody" },
+    { "method": "System.Net.Http.HttpContent.ReadAsByteArrayAsync", "does": "readsBody" },
+    { "method": "System.Net.Http.HttpContent.CopyTo", "does": "readsBody" },
+    { "method": "System.Net.Http.HttpContent.CopyToAsync", "does": "readsBody" },
+    { "method": "System.Net.Http.HttpContent.LoadIntoBufferAsync", "does": "readsBody" },
+    { "method": "System.Net.Http.HttpContentExtensions.ReadAsAsync", "does": "readsBody" },
+    { "method": "System.Net.Http.Json.HttpContentJsonExtensions.ReadFromJsonAsync", "does": "readsBody" },
+    { "method": "System.Net.Http.Json.HttpContentJsonExtensions.ReadFromJsonAsAsyncEnumerable", "does": "readsBody" },
+    { "method": "System.Text.Json.JsonSerializer.Deserialize", "does": "readsArgument" },
+    { "method": "System.Text.Json.JsonSerializer.DeserializeAsync", "does": "readsArgument" },
+    { "method": "System.Text.Json.JsonSerializer.DeserializeAsyncEnumerable", "does": "readsArgument" },
+    { "method": "System.Text.Json.JsonDocument.Parse", "does": "readsArgument" },
+    { "method": "System.Text.Json.JsonDocument.ParseAsync", "does": "readsArgument" },
+    { "method": "System.Text.Json.Nodes.JsonNode.Parse", "does": "readsArgument" },
+    { "method": "System.Text.Json.Nodes.JsonNode.ParseAsync", "does": "readsArgument" },
+    { "method": "System.Xml.Linq.XDocument.Load", "does": "readsArgument" },
+    { "method": "System.Xml.Linq.XDocument.LoadAsync", "does": "readsArgument" },
+    { "method": "System.Xml.Linq.XElement.Load", "does": "readsArgument" },
+    { "method": "System.Xml.Linq.XElement.LoadAsync", "does": "readsArgument" },
+    { "method": "System.Xml.Serialization.XmlSerializer.Deserialize", "does": "readsArgument" },
 
     // These capture no output.
     { "method": "System.Diagnostics.Process.Run", "does": "other", "since": ".NET 11" },

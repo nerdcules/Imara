@@ -6,9 +6,9 @@ namespace Imara;
 
 /// <summary>What a check found, over the whole solution. <see cref="NotChecked"/> names projects whose references did not load.</summary>
 /// <param name="Suggested">The best method that does the whole job and exists in every project with a problem.</param>
-internal sealed record CheckResult(IReadOnlyList<ProcessSite> Sites, IReadOnlyList<string> NotChecked, int TestProjectsSkipped, KnownMethod? Suggested = null)
+internal sealed record CheckResult(IReadOnlyList<CheckedMethod> Sites, IReadOnlyList<string> NotChecked, int TestProjectsSkipped, KnownMethod? Suggested = null)
 {
-    public IEnumerable<ProcessSite> Unsafe => Sites.Where(s => s.Verdict == Verdict.Unsafe);
+    public IEnumerable<CheckedMethod> Unsafe => Sites.Where(s => s.Verdict == Verdict.Unsafe);
 
     /// <summary>0: nothing found. 1: findings. 2: some code could not be checked, so "nothing found" would mislead.</summary>
     public int ExitCode => Unsafe.Any() ? 1 : NotChecked.Count > 0 ? 2 : 0;
@@ -40,7 +40,7 @@ internal static class CheckCommand
         var known = methods ?? MethodCatalogue.BuiltIn;
         List<KnownMethod>? suggestions = null;
         // A file can belong to several projects or target frameworks; it counts once.
-        var sites = new Dictionary<(string, int), ProcessSite>();
+        var sites = new Dictionary<(string, int, Job), CheckedMethod>();
         var notChecked = new List<string>();
         var skipped = 0;
         foreach (var project in projects)
@@ -68,9 +68,9 @@ internal static class CheckCommand
                 suggestions = [.. known.Suggestions(compilation).Where(s => suggestions?.Contains(s) != false)];
             }
 
-            foreach (var site in found)
+            foreach (var site in found.Concat(DownloadRule.Check(compilation, cancellationToken, known)))
             {
-                sites.TryAdd((site.File, site.Line), site);
+                sites.TryAdd((site.File, site.Line, site.Job), site);
             }
         }
 
@@ -86,34 +86,13 @@ internal static class CheckCommand
     internal static string ToText(CheckResult result, string root)
     {
         var text = new StringWriter();
-        var bad = result.Unsafe.ToList();
-        var safe = result.Sites.Where(s => s.Verdict == Verdict.Safe).ToList();
-        if (bad.Count > 0)
+        Describe(Job.Program, "run a program and capture its output", result.Suggested is { } suggested
+            ? $"{suggested.ShortName} does all of it in one call{(suggested.Limit == LimitedBy.Always ? "" : ", if you give it a time limit")}."
+            : "Write one shared helper that reads both streams while it waits with a time limit.");
+        if (result.Sites.Any(s => s.Job == Job.Download && s.Verdict != Verdict.NotApplicable))
         {
-            text.WriteLine($"{bad.Count} of the {bad.Count + safe.Count} methods that run a program and capture its output can hang:");
-            foreach (var site in bad)
-            {
-                text.WriteLine();
-                text.WriteLine($"{At(site, root)}  {site.Method}");
-                foreach (var problem in site.Problems)
-                {
-                    text.WriteLine($"  - {problem}");
-                }
-            }
-
             text.WriteLine();
-            text.WriteLine(safe.Count > 0
-                ? "These methods already do it safely. Reuse one instead of writing another:"
-                : result.Suggested is { } suggested ? $"No method here does it safely yet. {suggested.ShortName} does all of it in one call{(suggested.Limit == LimitedBy.Always ? "" : ", if you give it a time limit")}."
-                : "No method here does it safely yet. Write one shared helper that reads both streams while it waits with a time limit.");
-            foreach (var site in safe)
-            {
-                text.WriteLine($"  {At(site, root)}  {site.Method}");
-            }
-        }
-        else
-        {
-            text.WriteLine($"No problems found in the {safe.Count} method(s) that run a program and capture its output.");
+            Describe(Job.Download, "download something as a stream", "Give each read a token from a CancellationTokenSource with a time. If the answer is small, leave out ResponseHeadersRead instead: the client's time limit then covers all of it.");
         }
 
         var notJudged = result.Sites.Where(s => s.Verdict == Verdict.NotJudged).ToList();
@@ -144,17 +123,46 @@ internal static class CheckCommand
         }
 
         return text.ToString().TrimEnd();
+
+        void Describe(Job job, string what, string advice)
+        {
+            var bad = result.Unsafe.Where(s => s.Job == job).ToList();
+            var safe = result.Sites.Where(s => s.Job == job && s.Verdict == Verdict.Safe).ToList();
+            if (bad.Count == 0)
+            {
+                text.WriteLine($"No problems found in the {safe.Count} method(s) that {what}.");
+                return;
+            }
+
+            text.WriteLine($"{bad.Count} of the {bad.Count + safe.Count} methods that {what} can hang:");
+            foreach (var site in bad)
+            {
+                text.WriteLine();
+                text.WriteLine($"{At(site, root)}  {site.Method}");
+                foreach (var problem in site.Problems)
+                {
+                    text.WriteLine($"  - {problem}");
+                }
+            }
+
+            text.WriteLine();
+            text.WriteLine(safe.Count > 0 ? "These methods already do it safely. Reuse one instead of writing another:" : $"No method here does it safely yet. {advice}");
+            foreach (var site in safe)
+            {
+                text.WriteLine($"  {At(site, root)}  {site.Method}");
+            }
+        }
     }
 
     internal static string ToJson(CheckResult result, string root) => JsonSerializer.Serialize(new
     {
-        Sites = result.Sites.Select(s => new { File = Relative(s, root), s.Line, s.Method, Verdict = s.Verdict.ToString(), s.Problems, s.Reason }),
+        Sites = result.Sites.Select(s => new { File = Relative(s, root), s.Line, s.Method, Job = s.Job.ToString(), Verdict = s.Verdict.ToString(), s.Problems, s.Reason }),
         result.NotChecked,
         result.TestProjectsSkipped,
         Suggested = result.Suggested?.Method,
     }, Json);
 
-    private static string At(ProcessSite site, string root) => $"{Relative(site, root)}:{site.Line}";
+    private static string At(CheckedMethod site, string root) => $"{Relative(site, root)}:{site.Line}";
 
-    private static string Relative(ProcessSite site, string root) => Path.GetRelativePath(root, site.File).Replace('\\', '/');
+    private static string Relative(CheckedMethod site, string root) => Path.GetRelativePath(root, site.File).Replace('\\', '/');
 }

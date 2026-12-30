@@ -2,7 +2,7 @@
 
 December 2026. The rule was built with the 255 projects of the earlier trials, then fixed in place and run on 150 public C# projects it had not seen. They were picked at random from GitHub code searches for `HttpClient` downloads, each under 60 MB. The source was read without its packages, so calls through other libraries were not seen.
 
-Three trials are described, in order. The scores of the first two were corrected after the third, when stalled downloads were measured in a browser: 12 warnings that had been counted as real or as not tested were wrong.
+Four trials are described, in order. The scores of the first two were corrected after the third, when stalled downloads were measured in a browser: 12 warnings that had been counted as real or as not tested were wrong.
 
 ## What was measured first
 
@@ -103,4 +103,26 @@ The rule was then frozen and run on 150 more projects it had not seen, found in 
 - The runner reads a whole repository as one project. `check` reads each project on its own, so it sees fewer callers and will judge fewer methods than this.
 - The runner treats all code as .NET 10. In a .NET Framework project `check` would say "not judged".
 
-Three things were then fixed: tokens that are replaced, reads that cannot be resolved, and clients whose own limit is switched off and that are read line by line. Seven of the 347 verdicts changed, all to "not judged". Two of the four open streams are still reported. This version has not met new code yet.
+Three things were then fixed: tokens that are replaced, reads that cannot be resolved, and clients whose own limit is switched off and that are read line by line. Seven of the 347 verdicts changed, all to "not judged". Two of the four open streams are still reported. The fourth trial tests this version on new code.
+
+## Fourth trial: several projects in one solution
+
+The runner of the first three trials read a whole repository as one project. That hid a fault: when a download was handed to a method in another project of the solution, `check` crashed. A runner that keeps the projects apart showed it in 17 of the 246 repositories tried. It is fixed.
+
+`check` now also looks for callers in all the projects of the solution. A public method is still never called safe because of its callers, as code outside the solution may call it too.
+
+The version with both changes was frozen and run, with the projects kept apart, on 86 projects it had not seen. No more were left from the search that were small enough. Test code, generated files and .NET Framework projects are left out, as `check` does not judge them. So is one library that is almost wholly written by a tool.
+
+| Verdict | Methods | Read | Result |
+|---|---|---|---|
+| Unsafe | 86 | 86 | 86 real faults |
+| Safe | 13 | 13 | 13 right |
+| Not judged | 109 | none | |
+| Not applicable | 44 | none | |
+
+- Callers in other projects settled 6 downloads, all unsafe. On 288 projects from the second and third trials they settled 12, all unsafe.
+- Callers settled 17 of the 86 in all.
+- 42 of the 86 are in two projects, which hold some of the same code more than once.
+- Of the 109, 72 leave the time limit to a caller that Imara cannot see or settle. 37 hand the answer to code that it cannot follow.
+- The runner does not read the setting that lets one project use another's internal methods, so `check` can find more callers than this. It also does not restore packages.
+- The verdicts were checked by reading the source, by the same reader who built the rule. The downloads were not run.

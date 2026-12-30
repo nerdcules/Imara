@@ -46,6 +46,7 @@ internal static class CheckCommand
         var notChecked = new List<string>();
         var skipped = 0;
         var generated = new HashSet<(string, int, Job)>();
+        var compilations = new List<(string Project, Compilation Compilation)>();
         foreach (var project in projects)
         {
             if (await project.GetCompilationAsync(cancellationToken) is not { } compilation)
@@ -60,14 +61,20 @@ internal static class CheckCommand
                 continue;
             }
 
+            compilations.Add((project.Name, compilation));
+        }
+
+        var callers = new Callers([.. compilations.Select(c => c.Compilation)], cancellationToken);
+        foreach (var (name, compilation) in compilations)
+        {
             if (ProcessRule.Check(compilation, cancellationToken, known) is not { } all)
             {
-                notChecked.Add(project.Name);
+                notChecked.Add(name);
                 continue;
             }
 
             var generatedFiles = compilation.SyntaxTrees.Where(t => IsGenerated(t, cancellationToken)).Select(t => t.FilePath).ToHashSet();
-            var byHand = all.Concat(DownloadRule.Check(compilation, cancellationToken, known)).ToLookup(s => !generatedFiles.Contains(s.File));
+            var byHand = all.Concat(DownloadRule.Check(compilation, cancellationToken, known, callers)).ToLookup(s => !generatedFiles.Contains(s.File));
             generated.UnionWith(byHand[false].Where(s => s.Verdict == Verdict.Unsafe).Select(s => (s.File, s.Line, s.Job)));
             var found = byHand[true].ToList();
 

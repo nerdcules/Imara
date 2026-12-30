@@ -212,6 +212,55 @@ public sealed class DownloadRuleTests
         Assert.Contains("Left out 2 method(s)", CheckCommand.ToText(result, "/r"));
     }
 
+    [Theory]
+    [InlineData("await Lib.Save.To(s, default);", "Unsafe")]
+    [InlineData("using var c = new System.Threading.CancellationTokenSource(5000); await Lib.Save.To(s, c.Token);", "Safe")]
+    [InlineData("new Lib.Counted(s).CopyTo(System.IO.Stream.Null);", "Unsafe")]
+    [InlineData("new Lib.Limited(s).CopyTo(System.IO.Stream.Null);", "NotJudged")]
+    public async Task It_follows_the_answer_into_another_project(string body, string verdict)
+    {
+        using var workspace = new AdhocWorkspace();
+        var options = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary);
+        var library = workspace.AddProject("lib", LanguageNames.CSharp).WithCompilationOptions(options).WithMetadataReferences(ProcessRuleTests.Framework).AddDocument("l.cs", """
+            namespace Lib;
+            public static class Save { public static async System.Threading.Tasks.Task To(System.IO.Stream s, System.Threading.CancellationToken t) => await s.CopyToAsync(System.IO.Stream.Null, t); }
+            public class Counted(System.IO.Stream inner) : System.IO.MemoryStream { public override int Read(byte[] b, int o, int n) => inner.Read(b, o, n); }
+            public class Limited(System.IO.Stream inner) : System.IO.MemoryStream { public override int Read(byte[] b, int o, int n) => inner.ReadAsync(b, o, n).WaitAsync(System.TimeSpan.FromSeconds(5)).Result; }
+            """, filePath: "/r/l.cs").Project;
+        var app = library.Solution.AddProject("app", "app", LanguageNames.CSharp).WithCompilationOptions(options).WithMetadataReferences(ProcessRuleTests.Framework).AddProjectReference(new ProjectReference(library.Id))
+            .AddDocument("a.cs", "class C { static async System.Threading.Tasks.Task M(System.Net.Http.HttpClient h) { using var s = await h.GetStreamAsync(\"u\"); " + body + " } }", filePath: "/r/a.cs").Project;
+        Assert.Empty((await app.GetCompilationAsync(TestContext.Current.CancellationToken))!.GetDiagnostics(TestContext.Current.CancellationToken).Where(d => d.Severity == DiagnosticSeverity.Error));
+        var result = await CheckCommand.CheckAsync(app.Solution.Projects, false, TestContext.Current.CancellationToken);
+        Assert.Equal(verdict, Assert.Single(result.Sites).Verdict.ToString());
+    }
+
+    [Theory]
+    [InlineData("static async System.Threading.Tasks.Task M(Lib.Api a) { await a.Get(default); }", "Unsafe")]
+    [InlineData("static async System.Threading.Tasks.Task M(Lib.IApi a) { await a.Get(); }", "Unsafe")]
+    [InlineData("static async System.Threading.Tasks.Task M(Lib.IApi a) { await a.Get(); } class Other : Lib.IApi { public System.Threading.Tasks.Task Get(System.Threading.CancellationToken t) => null; }", "NotJudged")]
+    [InlineData("static async System.Threading.Tasks.Task M(Lib.Api a) { using var c = new System.Threading.CancellationTokenSource(5000); await a.Get(c.Token); }", "NotJudged")] // others may call a public method too
+    [InlineData("static async System.Threading.Tasks.Task M(Mine a) { await a.Get(default); } class Mine { public System.Threading.Tasks.Task Get(System.Threading.CancellationToken t) => null; }", "NotJudged")]
+    public async Task Callers_in_another_project_count(string members, string verdict)
+    {
+        using var workspace = new AdhocWorkspace();
+        var options = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary);
+        var library = workspace.AddProject("lib", LanguageNames.CSharp).WithCompilationOptions(options).WithMetadataReferences(ProcessRuleTests.Framework).AddDocument("l.cs", """
+            namespace Lib;
+            public interface IApi { System.Threading.Tasks.Task Get(System.Threading.CancellationToken t = default); }
+            public class Api(System.Net.Http.HttpClient h) : IApi { public async System.Threading.Tasks.Task Get(System.Threading.CancellationToken t) { using var s = await h.GetStreamAsync("u", t); await s.CopyToAsync(System.IO.Stream.Null, t); } }
+            """, filePath: "/r/l.cs").Project;
+        var app = library.Solution.AddProject("app", "app", LanguageNames.CSharp).WithCompilationOptions(options).WithMetadataReferences(ProcessRuleTests.Framework).AddProjectReference(new ProjectReference(library.Id))
+            .AddDocument("a.cs", "class C { " + members + " }", filePath: "/r/a.cs").Project;
+        Assert.Empty((await app.GetCompilationAsync(TestContext.Current.CancellationToken))!.GetDiagnostics(TestContext.Current.CancellationToken).Where(d => d.Severity == DiagnosticSeverity.Error));
+        var site = Assert.Single((await CheckCommand.CheckAsync(app.Solution.Projects, false, TestContext.Current.CancellationToken)).Sites);
+        Assert.Equal(verdict, site.Verdict.ToString());
+        Assert.All(site.Problems, p => Assert.StartsWith("The call on line 1 of a.cs gives it no time limit.", p));
+
+        // A test may leave out the limit.
+        var tested = app.Solution.WithProjectAssemblyName(app.Id, "app").AddMetadataReference(app.Id, CSharpCompilation.Create("xunit.core").ToMetadataReference());
+        Assert.Equal(Verdict.NotJudged, Assert.Single((await CheckCommand.CheckAsync(tested.Projects, false, TestContext.Current.CancellationToken)).Sites).Verdict);
+    }
+
     [Fact]
     public void Downloads_get_a_section_of_their_own_in_the_text()
     {

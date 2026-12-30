@@ -87,13 +87,13 @@ An entry replaces an earlier one for the same method. Imara takes these files at
 ### Limits
 
 - C# only.
-- It reads one method at a time. If the program or its time limit is up to other code, the method is listed as "not judged". Each comes with the reason. A download is followed into the methods of the same project that it is handed to. If its time limit is up to the callers, the calls in the same project are looked at too.
+- It reads one method at a time. If the program or its time limit is up to other code, the method is listed as "not judged". Each comes with the reason. A download is followed into the methods it is handed to, also in other projects of the solution. If its time limit is up to the callers, the calls in all the projects are looked at too.
 - Generated files are left out of the report. It says how many methods in them can hang.
 - "Safe" is right most of the time, not always. On 229 open-source projects it had not seen, 45 of its 49 "safe" verdicts were right, and so were all 40 "unsafe" ones in a random sample from the last 131. The four mistakes are fixed, but the fixed rule has not met new code yet: see `diagnostics/field-test.md`.
 - A method that handles several programs is never called safe.
 - .NET 11's `SafeProcessHandle` methods are not checked.
 - It does not check for a program that stops reading its input.
-- For downloads, it knows only `HttpClient`. In the latest trial, on open-source projects it had not seen, 124 of 129 "unsafe" and 24 of 25 "safe" verdicts were right. It could not judge 151 others. The mistakes that could be fixed are fixed, but that version has not met new code yet: see `diagnostics/download-field-test.md`.
+- For downloads, it knows only `HttpClient`. In the latest trial, on 86 open-source projects it had not seen, all 86 "unsafe" and all 13 "safe" verdicts were right. It could not judge 109 others. In the trial before that, on 150 projects, 124 of 129 and 24 of 25 were right: see `diagnostics/download-field-test.md`.
 - On .NET Framework, downloads are not judged.
 
 ## CodeGraph

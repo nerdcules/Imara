@@ -9,11 +9,12 @@ namespace Imara;
 /// Finds downloads that can hang although they seem to have a time limit. When a request asks for its answer as a
 /// stream, the client's time limit and the token given to the request end with the headers; each read after that needs
 /// a limit of its own. If the method hands the answer to another method of the project, that one is read too. If the limit
-/// is up to the callers, the calls in the project are looked at.
+/// is up to the callers, the calls to it are looked at.
 /// </summary>
 internal static class DownloadRule
 {
-    public static IReadOnlyList<CheckedMethod> Check(Compilation compilation, CancellationToken cancellationToken = default, MethodCatalogue? methods = null)
+    /// <param name="among">Finds the callers, also in other projects. Without it, only those in this one.</param>
+    public static IReadOnlyList<CheckedMethod> Check(Compilation compilation, CancellationToken cancellationToken = default, MethodCatalogue? methods = null, Callers? among = null)
     {
         var known = methods ?? MethodCatalogue.BuiltIn;
         if (compilation.GetTypeByMetadataName("System.Net.Http.HttpClient") is null)
@@ -24,7 +25,7 @@ internal static class DownloadRule
         // Measured on .NET Framework 4.8: the time limit ends a stalled Stream.Read, but not a stalled CopyToAsync.
         var isFramework = compilation.GetSpecialType(SpecialType.System_Object).ContainingAssembly?.Name == "mscorlib";
         var isOldBrowser = IsOldBrowser([.. compilation.ReferencedAssemblyNames.Select(n => n.Name)], compilation.GetSpecialType(SpecialType.System_Object).ContainingAssembly?.Identity.Version.Major ?? 0);
-        var callers = new Callers(compilation, cancellationToken);
+        var callers = among ?? new Callers([compilation], cancellationToken);
         return [.. compilation.SyntaxTrees.AsParallel().AsOrdered().WithCancellation(cancellationToken).SelectMany(InTree)];
 
         List<CheckedMethod> InTree(SyntaxTree tree)
@@ -82,6 +83,27 @@ internal static class DownloadRule
     internal static bool IsOldBrowser(IReadOnlyCollection<string> references, int version) => version < 10
         && references.Contains("Microsoft.AspNetCore.Components.WebAssembly")
         && !references.Contains("Microsoft.AspNetCore.Http"); // the server of such an app
+
+    /// <summary>The tree may be in a project that this one refers to. Null if it is in neither.</summary>
+    private static SemanticModel? ModelOf(SyntaxTree tree, Compilation compilation)
+    {
+        var seen = new HashSet<Compilation> { compilation };
+        var next = new Queue<Compilation>(seen);
+        while (next.TryDequeue(out var current))
+        {
+            if (current.ContainsSyntaxTree(tree))
+            {
+                return current.GetSemanticModel(tree);
+            }
+
+            foreach (var reference in current.References.OfType<CompilationReference>().Where(r => seen.Add(r.Compilation)))
+            {
+                next.Enqueue(reference.Compilation);
+            }
+        }
+
+        return null;
+    }
 
     private static string Place(SyntaxNode node, SyntaxNode from) => node.SyntaxTree == from.SyntaxTree ? $"{LineOf(node)}" : $"{LineOf(node)} of {Path.GetFileName(node.SyntaxTree.FilePath)}";
 
@@ -244,7 +266,8 @@ internal static class DownloadRule
 
             called = called.PartialImplementationPart ?? called;
             var answers = operation.Arguments.Where(a => a.Value.Syntax is ExpressionSyntax value && a.ArgumentKind == ArgumentKind.Explicit && IsAnswer(value)).ToList();
-            if (answers.Count == 0 || called.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken) is not { } declaration)
+            if (answers.Count == 0 || called.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken) is not { } declaration
+                || ModelOf(declaration.SyntaxTree, model.Compilation) is not { } there || there.GetDeclaredSymbol(declaration, cancellationToken) is not IMethodSymbol declared)
             {
                 return null;
             }
@@ -252,11 +275,11 @@ internal static class DownloadRule
             var tokens = new Dictionary<ISymbol, Limit>(SymbolEqualityComparer.Default);
             foreach (var argument in operation.Arguments.Where(a => a.Parameter?.Type.Name == "CancellationToken"))
             {
-                tokens[called.Parameters[argument.Parameter!.Ordinal]] = argument is { ArgumentKind: ArgumentKind.Explicit, Value.Syntax: ExpressionSyntax token } ? _limits.Of(token) ?? Limit.Elsewhere : Limit.None;
+                tokens[declared.Parameters[argument.Parameter!.Ordinal]] = argument is { ArgumentKind: ArgumentKind.Explicit, Value.Syntax: ExpressionSyntax token } ? _limits.Of(token) ?? Limit.Elsewhere : Limit.None;
             }
 
-            var reader = new Reader(model.Compilation.GetSemanticModel(declaration.SyntaxTree), known, declaration, null, cancellationToken, tokens, depth + 1);
-            reader._holders.UnionWith(answers.Select(a => called.Parameters[a.Parameter!.Ordinal]));
+            var reader = new Reader(there, known, declaration, null, cancellationToken, tokens, depth + 1);
+            reader._holders.UnionWith(answers.Select(a => declared.Parameters[a.Parameter!.Ordinal]));
             reader.Read();
             return _followed[call] = reader;
         }
@@ -325,8 +348,7 @@ internal static class DownloadRule
         /// <summary>It names a time or a timer, or calls code that is neither its own nor .NET's.</summary>
         private bool MaySetALimit(SyntaxNode type)
         {
-            var there = model.Compilation.GetSemanticModel(type.SyntaxTree);
-            return type.DescendantNodes().Any(n => n switch
+            return ModelOf(type.SyntaxTree, model.Compilation) is not { } there || type.DescendantNodes().Any(n => n switch
             {
                 InvocationExpressionSyntax call => there.GetSymbolInfo(call, cancellationToken).Symbol is not { } called
                     || !(IsFromSystem(called.ContainingType) || called.DeclaringSyntaxReferences.Any(r => r.SyntaxTree == type.SyntaxTree && type.Span.Contains(r.Span))),

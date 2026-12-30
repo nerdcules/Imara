@@ -111,10 +111,14 @@ internal static class CheckCommand
         if (notJudged.Count > 0)
         {
             text.WriteLine();
-            text.WriteLine("Not judged, because the program or its time limit is up to other code, or nothing waits for it here:");
-            foreach (var site in notJudged)
+            text.WriteLine("Not judged:");
+            foreach (var group in notJudged.GroupBy(s => s.Reason).OrderByDescending(g => g.Count()))
             {
-                text.WriteLine($"  {At(site, root)}  {site.Method}");
+                text.WriteLine($"  {group.Key}");
+                foreach (var site in group)
+                {
+                    text.WriteLine($"    {At(site, root)}  {site.Method}");
+                }
             }
         }
 
@@ -135,7 +139,7 @@ internal static class CheckCommand
 
     internal static string ToJson(CheckResult result, string root) => JsonSerializer.Serialize(new
     {
-        Sites = result.Sites.Select(s => new { File = Relative(s, root), s.Line, s.Method, Verdict = s.Verdict.ToString(), s.Problems }),
+        Sites = result.Sites.Select(s => new { File = Relative(s, root), s.Line, s.Method, Verdict = s.Verdict.ToString(), s.Problems, s.Reason }),
         result.NotChecked,
         result.TestProjectsSkipped,
     }, Json);

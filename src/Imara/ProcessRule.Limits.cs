@@ -61,7 +61,7 @@ internal static partial class ProcessRule
 
         /// <summary>The program was given to other code before this point, which may have waited for it or stopped it.</summary>
         private bool HandedOnBefore(SyntaxNode wait) => _body.DescendantNodes().OfType<ArgumentSyntax>()
-            .Any(a => a.SpanStart > _start.SpanStart && a.Span.End < wait.SpanStart && IsProcess(a.Expression) && !RunsAlongside(a) && MayBothRun(a, wait));
+            .Any(a => a.SpanStart > _start.SpanStart && a.Span.End < wait.SpanStart && a.Parent?.Parent is InvocationExpressionSyntax && IsProcess(a.Expression) && !RunsAlongside(a) && MayBothRun(a, wait));
 
         /// <summary>Inside <c>if (p.HasExited)</c>, so there is nothing left to wait for.</summary>
         private static bool HasAlreadyExited(SyntaxNode wait) => wait.Ancestors().OfType<IfStatementSyntax>()

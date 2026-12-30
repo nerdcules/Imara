@@ -123,6 +123,8 @@ internal static partial class ProcessRule
         private static readonly string[] TimeWords = ["time", "milli", "second", "limit"];
 
         private readonly HashSet<string> _redirected = [];
+        private readonly HashSet<string> _notRedirected = [];
+        private readonly HashSet<string> _provenByRead = [];
         private readonly Dictionary<string, SyntaxNode> _firstRead = [];
         private readonly List<Block> _blocks = [];
         private readonly Dictionary<ISymbol, string> _streamLocals = new(SymbolEqualityComparer.Default);
@@ -152,6 +154,21 @@ internal static partial class ProcessRule
                 Visit(node);
             }
 
+            // The settings may be prepared elsewhere, but only a captured stream can be read.
+            if (!_mayCapture)
+            {
+                _provenByRead.UnionWith(_firstRead.Keys.Where(s => !_redirected.Contains(s) && !_notRedirected.Contains(s)));
+                if (_provenByRead.Count > 0 && _start is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Expression: var started } } && Symbol(started) is IFieldSymbol or IPropertySymbol)
+                {
+                    // Set up elsewhere and kept in a field: other methods may well stop it too.
+                    _keptInMember = _mayCapture = true;
+                }
+                else
+                {
+                    _redirected.UnionWith(_provenByRead);
+                }
+            }
+
             var problems = Problems();
             var reason = problems.Count > 0 ? null : WhyNotJudged();
             var verdict = _redirected.Count == 0 && !_mayCapture ? Verdict.NotApplicable
@@ -179,8 +196,8 @@ internal static partial class ProcessRule
         }
 
         private string? WhyNotJudged() =>
-            _redirected.Count == 0 ? "Whether it captures the output is decided elsewhere."
-            : _keptInMember ? "The program is kept in a field, so other methods read or stop it."
+            _keptInMember ? "The program is kept in a field, so other methods read or stop it."
+            : _redirected.Count == 0 ? "Whether it captures the output is decided elsewhere."
             : _programs.Count > 1 ? "It runs several programs."
             : _handedOn || (_escapes && !_redirected.All(_firstRead.ContainsKey)) ? "The program is handed to other code."
             : _onlyStoppedAlongside || (_killedAlongside && !_blocks.Any(b => b.Limit == Limit.Set)) ? "Something that runs alongside stops the program, which this check does not follow."
@@ -188,6 +205,7 @@ internal static partial class ProcessRule
             : _unclear ? "It is not clear what happens when the time limit runs out."
             : _callerDecides ? CallerDecides
             : !_blocks.Any(b => b.Limit == Limit.Set) ? _blocks.All(b => HasAlreadyExited(b.Node)) ? "Nothing here waits for the program." : "It is not clear what ends the wait."
+            : _provenByRead.Count > 0 && !Streams.All(s => _redirected.Contains(s) || _notRedirected.Contains(s)) ? "Whether it captures the other output is decided elsewhere."
             : !_redirected.All(_emptied.Contains) ? "It stops reading before the output ends."
             : _writesInput ? "It writes input with no time limit, which can block if the program does not read it."
             : null;
@@ -205,6 +223,10 @@ internal static partial class ProcessRule
                         if (value is { Value: true })
                         {
                             _redirected.Add(captured);
+                        }
+                        else if (value.HasValue)
+                        {
+                            _notRedirected.Add(captured);
                         }
                     }
 
@@ -476,8 +498,8 @@ internal static partial class ProcessRule
                 }
 
                 var problem = expiries.Count + others.Count > 0 ? LimitNotUsed
-                    : limits.Count > 0 && block.IsRead ? LimitTooLate
-                    : _blocks.Any(b => b.Limit != Limit.None && MayBeSameProgram(b, block)) ? NoLimitOnOnePath
+                    : block.IsRead && limits.Any(l => !block.Node.Span.Contains(l.Node.Span)) ? LimitTooLate
+                    : _blocks.Any(b => b.Limit != Limit.None && MayBeSameProgram(b, block) && !MayBothRun(b.Node, block.Node)) ? NoLimitOnOnePath
                     : NoLimit;
                 if (!problems.Contains(problem))
                 {
@@ -503,7 +525,7 @@ internal static partial class ProcessRule
                 {
                     problems.Add($"It reads {name} only after waiting for the program to end, so a program that prints a lot cannot finish.");
                 }
-                else if (!_escapes && _programs.Count <= 1 && _blocks.Any(b => !b.IsRead && SkippedBefore(_reads[stream], b.Node)))
+                else if (!_escapes && !_provenByRead.Contains(stream) && _programs.Count <= 1 && _blocks.Any(b => !b.IsRead && SkippedBefore(_reads[stream], b.Node)))
                 {
                     problems.Add($"On one path, it captures {name} but never reads it, so a program that prints a lot blocks both sides.");
                 }

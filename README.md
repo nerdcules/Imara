@@ -89,7 +89,7 @@ An entry replaces an earlier one for the same method. Imara takes these files at
 - C# only.
 - It reads one method at a time. If the program or its time limit is up to other code, the method is listed as "not judged". Each comes with the reason. A download is followed into the methods it is handed to, also in other projects of the solution. If its time limit is up to the callers, the calls in all the projects are looked at too.
 - Generated files are left out of the report. It says how many methods in them can hang.
-- "Safe" is right most of the time, not always. On 229 open-source projects it had not seen, 45 of its 49 "safe" verdicts were right, and so were all 40 "unsafe" ones in a random sample from the last 131. The four mistakes are fixed, but the fixed rule has not met new code yet: see `diagnostics/field-test.md`.
+- "Safe" is right most of the time, not always. In the latest trial, on 150 open-source projects it had not seen, all 173 "safe" verdicts were right, and so were all 80 "unsafe" ones in a random sample. It could not judge 271 others. In the two trials before that, on 229 projects, 45 of 49 "safe" ones were right: see `diagnostics/field-test.md`.
 - A method that handles several programs is never called safe.
 - .NET 11's `SafeProcessHandle` methods are not checked.
 - It does not check for a program that stops reading its input.

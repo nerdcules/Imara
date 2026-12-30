@@ -162,6 +162,26 @@ public sealed class ProcessRuleTests
     public void A_whole_run_inside_one_lambda_is_still_read_in_order() =>
         Assert.Equal(Verdict.Unsafe, Site("Func<string> f = () => { using var p = Process.Start(info); var o = p.StandardOutput.ReadToEnd(); p.WaitForExit(); return o; }; return f();").Verdict);
 
+    [Theory]
+    [InlineData("await Task.WhenAll(o, e, p.WaitForExitAsync());")]
+    [InlineData("p.WaitForExit(); await Task.WhenAll(o, e).WaitAsync(token);")]
+    public void No_limit_is_not_explained_as_a_late_or_partial_one(string wait) =>
+        Assert.StartsWith("Nothing limits how long it waits", Assert.Single(Site($"using var p = Process.Start(info); var o = p.StandardOutput.ReadToEndAsync(); var e = p.StandardError.ReadToEndAsync(); {wait} return null;").Problems), StringComparison.Ordinal);
+
+    [Theory]
+    [InlineData("var o = p.StandardOutput.ReadToEnd(); p.WaitForExit(); return o;", nameof(Verdict.Unsafe))]
+    [InlineData("var o = p.StandardOutput.ReadToEnd(); var e = p.StandardError.ReadToEnd(); p.WaitForExit(); return o;", nameof(Verdict.Unsafe))]
+    [InlineData("p.BeginOutputReadLine(); p.BeginErrorReadLine(); if (!p.WaitForExit(5000)) p.Kill(); return null;", nameof(Verdict.Safe))]
+    [InlineData("p.BeginOutputReadLine(); if (info.RedirectStandardError) p.BeginErrorReadLine(); if (!p.WaitForExit(5000)) p.Kill(); return null;", nameof(Verdict.Safe))]
+    [InlineData("p.BeginOutputReadLine(); if (!p.WaitForExit(5000)) p.Kill(); return null;", nameof(Verdict.NotJudged))]
+    [InlineData("p.WaitForExit(); return null;", nameof(Verdict.NotApplicable))]
+    public void Reading_the_output_proves_it_is_captured_when_the_settings_come_from_elsewhere(string rest, string expected) =>
+        Assert.Equal(expected, Site($"using var p = Process.Start(info); {rest}", "FileName = \"x\"").Verdict.ToString());
+
+    [Fact]
+    public void A_program_that_is_set_up_elsewhere_and_kept_in_a_field_is_not_judged() =>
+        Assert.StartsWith("The program is kept in a field", Site("kept.Start(); kept.BeginOutputReadLine(); kept.WaitForExit(); return null;", "FileName = \"x\"").Reason, StringComparison.Ordinal);
+
     [Fact]
     public void Code_on_different_paths_is_not_put_in_order()
     {

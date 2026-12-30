@@ -2,7 +2,33 @@
 
 Imara finds places where code does the same job in several ways and some of them are wrong. *Imara* is Swahili for strong, firm and stable.
 
-The first check looks at C# methods that run another program and capture its output. It reports the ones that can hang, and names a method in the same codebase that already does it safely.
+## Code that exists more than once
+
+```bash
+dotnet run --project src/Imara -- copies path/to/app
+```
+
+This lists functions that are nearly the same, and how many commits had to edit more than one of them. It then lists changes in the Git history that reached only one of two similar functions. It reads TypeScript, JavaScript, C# and Python, and needs no build and no installed packages.
+
+To check your own work before you commit it, or an agent's:
+
+```bash
+dotnet run --project src/Imara -- copies path/to/app --changed
+```
+
+| Option | Meaning |
+|---|---|
+| `--changed` | Only changes since the last commit; `--changed=main` for those since `main` |
+| `--all` | The whole list, with the less certain changes |
+| `--json` | Machine-readable output |
+
+Exit codes: **0** done, **1** with `--changed` when a copy may have been missed, **2** could not check.
+
+The list of copies is dependable. The changes from history are not: on 40 apps it had not seen, 3 of 11 were worth raising, 3 were arguable and 5 were wrong. See `diagnostics/copies-field-test.md`. Tests, generated files and stock shadcn/ui components are left out.
+
+## Programs that can hang
+
+This check looks at C# methods that run another program and capture its output. It reports the ones that can hang, and names a method in the same codebase that already does it safely.
 
 ```bash
 dotnet run --project src/Imara -- check path/to/App.slnx
@@ -15,15 +41,15 @@ dotnet run --project src/Imara -- check path/to/App.slnx
 
 Exit codes: **0** no problems, **1** problems found, **2** some code could not be checked. Restore the solution first (`dotnet restore`).
 
-## What it reports
+### What it reports
 
 - A time limit that starts only after all output has been read, so it never applies.
 - No time limit at all.
 - An output stream that is captured but never read, or is read only after the other one, or the program, has ended.
 
-## Limits
+### Limits
 
-- C# only, and one check so far.
+- C# only.
 - It reads one method at a time. If the program or its time limit is up to other code, the method is listed as "not judged".
 - On 12 open-source projects it had not seen, 68 of its 72 "unsafe" verdicts and 24 of its 27 "safe" ones were right. Those mistakes are fixed, but the fixed rule has not met new code yet: see `diagnostics/field-test.md`.
 - A method that handles several programs is never called safe.

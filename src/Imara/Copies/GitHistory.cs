@@ -5,10 +5,11 @@ using CodeGraph.Processes;
 
 namespace Imara.Copies;
 
-internal sealed record Commit(string Id, DateTimeOffset Date, string Subject);
+/// <param name="Id">Null for changes that are not committed yet, or that are looked at together.</param>
+internal sealed record Commit(string? Id, DateTimeOffset Date, string Subject);
 
-/// <summary>One commit's change to a file that still exists, under the name the file has now.</summary>
-internal sealed record FileChange(Commit Commit, string Path, string OldBlob, string NewBlob);
+/// <summary>One commit's change to a file that still exists, under the name the file has now. <see cref="NewBlob"/> is null for the file as it is on disk.</summary>
+internal sealed record FileChange(Commit Commit, string Path, string OldBlob, string? NewBlob);
 
 /// <summary>Reads a repository's history. It only reads: nothing here writes to the repository.</summary>
 internal sealed class GitHistory(string root) : IDisposable
@@ -78,6 +79,19 @@ internal sealed class GitHistory(string root) : IDisposable
         {
             File.Delete(log);
         }
+    }
+
+    /// <summary>What has changed since a commit, committed or not. Null when git does not know the commit.</summary>
+    public IReadOnlyList<FileChange>? ChangesSince(string commit)
+    {
+        if (commit.StartsWith('-') || Git(root, "diff", "--raw", "--no-abbrev", "-M", commit, "--") is not { } diff)
+        {
+            return null;
+        }
+
+        var together = new Commit(null, DateTimeOffset.Now, "since " + commit);
+        return [.. Lines(diff).Where(l => l.StartsWith(':')).Select(l => l.Split('\t')).Select(p => (Info: p[0].Split(' '), Path: Unquote(p[^1])))
+            .Where(c => c.Info[4][0] is 'M' or 'R').Select(c => new FileChange(together, c.Path, c.Info[2], null))];
     }
 
     /// <summary>The text of a stored version of a file. One git process answers all requests, one at a time.</summary>

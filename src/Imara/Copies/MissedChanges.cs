@@ -17,9 +17,6 @@ internal sealed record MissedChange(Commit Commit, Function Changed, Function Mi
     /// <summary>The function's own name. One without a name, such as a callback, goes by the functions around it as well.</summary>
     private static string LastName(string name) => name.LastIndexOf('.') is var dot && (name.EndsWith("()", StringComparison.Ordinal) || name.EndsWith("function", StringComparison.Ordinal)) ? name : name[(dot + 1)..];
 
-    /// <summary>One commit's change to one function, whatever the number of copies that missed it.</summary>
-    public (string, Function) Finding => (Commit.Id, Changed);
-
     private static string LastName(Function function) => function.Name[(function.Name.LastIndexOf('.') + 1)..];
 }
 
@@ -33,15 +30,18 @@ internal static class MissedChanges
     /// <summary>How many tokens on each side must match for a place in another copy to be the same place.</summary>
     private const int Neighbours = 5;
 
-    public static List<MissedChange> Find(IReadOnlyList<CopyPair> pairs, GitHistory history)
+    /// <returns>The missed changes, newest first, and for each function that has a copy the commits that changed it.</returns>
+    public static (List<MissedChange> Missed, Dictionary<Function, HashSet<string>> Edits) Find(IReadOnlyList<CopyPair> pairs, GitHistory history, IReadOnlyList<FileChange>? only = null)
     {
+        var editedBy = new Dictionary<Function, HashSet<string>>();
         var copies = pairs.SelectMany(p => new[] { (Of: p.A, Copy: p.B, p.Shared), (Of: p.B, Copy: p.A, p.Shared) })
             .GroupBy(p => (p.Of.File.Path, p.Of.Name)).ToLookup(g => g.Key.Path);
         var versions = new Dictionary<string, SourceFile?>();
         var found = new List<(Commit Commit, Function Changed, Function Missed, double Shared, MissedEdit Edit)>();
-        foreach (var change in history.Changes(copies.Select(c => c.Key).ToHashSet(StringComparer.Ordinal)))
+        foreach (var change in only ?? history.Changes(copies.Select(c => c.Key).ToHashSet(StringComparer.Ordinal)))
         {
-            if (Version(change.OldBlob, change.Path) is not { } before || Version(change.NewBlob, change.Path) is not { } after)
+            if (!copies.Contains(change.Path) || Version(change.OldBlob, change.Path) is not { } before
+                || (change.NewBlob is { } blob ? Version(blob, change.Path) : copies[change.Path].First().First().Of.File) is not { } after)
             {
                 continue;
             }
@@ -54,6 +54,8 @@ internal static class MissedChanges
                     continue;
                 }
 
+                var function = group.First().Of;
+                (editedBy.TryGetValue(function, out var commits) ? commits : editedBy[function] = []).Add(change.Commit.Id ?? "");
                 foreach (var edit in edits)
                 {
                     foreach (var (now, copy, shared) in group)
@@ -72,10 +74,12 @@ internal static class MissedChanges
 
         // A change inside a nested function is seen again in every function around it. Keep the innermost, then put
         // together what one commit missed between the same two functions.
-        return [.. found.GroupBy(f => (f.Commit.Id, f.Changed.File.Path, f.Edit.ChangedLine, Other: f.Missed.File.Path, f.Edit.MissedLine, f.Edit.New))
+        return ([.. found.GroupBy(f => (f.Commit.Id, f.Changed.File.Path, f.Edit.ChangedLine, Other: f.Missed.File.Path, f.Edit.MissedLine, f.Edit.New))
             .Select(g => g.MinBy(f => f.Changed.Length + f.Missed.Length))
+            .GroupBy(f => (f.Commit.Id, f.Changed.File.Path, f.Edit.ChangedLine, f.Edit.New))
+            .SelectMany(g => g.Where(f => f.Changed == g.MinBy(o => o.Changed.Length).Changed))
             .GroupBy(f => (f.Commit, f.Changed, f.Missed))
-            .Select(g => new MissedChange(g.Key.Commit, g.Key.Changed, g.Key.Missed, g.First().Shared, [.. g.Select(f => f.Edit).OrderBy(e => e.ChangedLine)]))];
+            .Select(g => new MissedChange(g.Key.Commit, g.Key.Changed, g.Key.Missed, g.First().Shared, [.. g.Select(f => f.Edit).OrderBy(e => e.ChangedLine)]))], editedBy);
 
         SourceFile? Version(string blob, string path)
         {

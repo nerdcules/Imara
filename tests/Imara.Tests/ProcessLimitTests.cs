@@ -113,12 +113,20 @@ public sealed class ProcessLimitTests
     public void A_wait_inside_a_task_that_is_waited_for_counts(string wait, bool safe) =>
         Assert.Equal(safe ? Verdict.Safe : Verdict.Unsafe, Site("using var p = Process.Start(info); p.BeginOutputReadLine(); p.BeginErrorReadLine(); " + wait + " return null;").Verdict);
 
+    [Theory]
+    [InlineData("for (var i = 0; i < 3; i++) { using var p = Process.Start(info); var o = p.StandardOutput.ReadToEndAsync(); var e = p.StandardError.ReadToEndAsync(); if (!p.WaitForExit(100)) { p.Kill(); continue; } return o.Result + e.Result; } return null;")]
+    [InlineData("using var cts = new CancellationTokenSource(5000); using var p = Process.Start(info); p.BeginErrorReadLine(); var t = \"\"; while (await p.StandardOutput.ReadLineAsync(cts.Token) is { } line) t += line; await p.WaitForExitAsync(cts.Token); return t;")]
+    public void A_retry_or_one_deadline_for_the_whole_loop_is_safe(string body) => Assert.Equal(Verdict.Safe, Site(body).Verdict);
+
     // From the trial on 98 unseen projects.
     [Theory]
     [InlineData("using var p = Process.Start(info); var o = p.StandardOutput.ReadToEndAsync(); var e = p.StandardError.ReadToEndAsync(); Use(p); return o.Result + e.Result;", "The program is handed to other code.")]
     [InlineData("using var p = Process.Start(info); p.BeginErrorReadLine(); using var r = token.Register(End); var o = p.StandardOutput.ReadToEnd(); return o; void End() { p.Kill(); }", "Something that runs alongside stops the program, which this check does not follow.")]
     [InlineData("cancellable = Process.Start(info); cancellable.BeginOutputReadLine(); cancellable.BeginErrorReadLine(); cancellable.WaitForExit(); return null;", "The program is kept in a field, so other methods read or stop it.")]
     [InlineData("using var p = Process.Start(info); p.BeginOutputReadLine(); await Task.Delay(1000); if (p.HasExited) { return await p.StandardError.ReadToEndAsync(); } return null;", "Nothing here waits for the program.")]
+    // From the trial on 131 more: both were wrongly safe, as only the user's "cancel" ends them.
+    [InlineData("using var p = Process.Start(info); var o = p.StandardOutput.ReadToEndAsync(); var e = p.StandardError.ReadToEndAsync(); while (!p.WaitForExit(100)) { if (token.IsCancellationRequested) { p.Kill(); return null; } } return o.Result + e.Result;", "It waits again and again in a loop, and this check does not follow what ends the loop.")]
+    [InlineData("using var p = Process.Start(info); p.BeginErrorReadLine(); var w = Task.Run(() => { if (token.IsCancellationRequested) p.Kill(); }); var o = p.StandardOutput.ReadToEnd(); if (!p.WaitForExit(1000)) p.Kill(); return o;", "Something that runs alongside stops the program, which this check does not follow.")]
     public void A_wait_that_something_else_may_end_is_not_called_unsafe(string body, string reason)
     {
         var site = Site(body);

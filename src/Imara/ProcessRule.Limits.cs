@@ -63,6 +63,11 @@ internal static partial class ProcessRule
         private bool HandedOnBefore(SyntaxNode wait) => _body.DescendantNodes().OfType<ArgumentSyntax>()
             .Any(a => a.SpanStart > _start.SpanStart && a.Span.End < wait.SpanStart && a.Parent?.Parent is InvocationExpressionSyntax && IsProcess(a.Expression) && !RunsAlongside(a) && MayBothRun(a, wait));
 
+        /// <summary>A time limit in a loop starts anew each time round. A token's does not, and a loop that also starts the program is a retry.</summary>
+        private bool WaitsAgain(SyntaxNode wait) =>
+            !wait.DescendantNodesAndSelf().OfType<ArgumentSyntax>().Any(a => IsToken(a.Expression))
+            && wait.Ancestors().TakeWhile(n => n != _body && !IsBody(n)).Any(n => n is WhileStatementSyntax or DoStatementSyntax or ForStatementSyntax && !n.Span.Contains(_start.Span));
+
         /// <summary>Inside <c>if (p.HasExited)</c>, so there is nothing left to wait for.</summary>
         private static bool HasAlreadyExited(SyntaxNode wait) => wait.Ancestors().OfType<IfStatementSyntax>()
             .Any(i => i.Statement.Span.Contains(wait.Span) && i.Condition is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "HasExited" });

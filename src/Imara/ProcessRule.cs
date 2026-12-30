@@ -123,6 +123,7 @@ internal static partial class ProcessRule
         private bool _keptInMember;
         private bool _mayCapture;
         private bool _killedAlongside;
+        private bool _onlyStoppedAlongside;
 
         public ProcessSite Read(SyntaxNode body, SyntaxNode start)
         {
@@ -148,7 +149,8 @@ internal static partial class ProcessRule
             : _keptInMember ? "The program is kept in a field, so other methods read or stop it."
             : _programs.Count > 1 ? "It runs several programs."
             : _handedOn || (_escapes && !_redirected.All(_firstRead.ContainsKey)) ? "The program is handed to other code."
-            : _killedAlongside && !_blocks.Any(b => b.Limit == Limit.Set) ? "Something that runs alongside stops the program, which this check does not follow."
+            : _onlyStoppedAlongside || (_killedAlongside && !_blocks.Any(b => b.Limit == Limit.Set)) ? "Something that runs alongside stops the program, which this check does not follow."
+            : _blocks.Any(b => b.Limit == Limit.Set && b.Waits && WaitsAgain(b.Node)) ? "It waits again and again in a loop, and this check does not follow what ends the loop."
             : _unclear ? "It is not clear what happens when the time limit runs out."
             : _callerDecides ? "The caller decides when it stops waiting."
             : !_blocks.Any(b => b.Limit == Limit.Set) ? _blocks.All(b => HasAlreadyExited(b.Node)) ? "Nothing here waits for the program." : "It is not clear what ends the wait."
@@ -388,12 +390,18 @@ internal static partial class ProcessRule
             }
 
             _killedAlongside |= CanBeStoppedElsewhere();
-            foreach (var block in _blocks.Where(b => b.Limit != Limit.Set && b.Waits && !_killedAlongside && !HasAlreadyExited(b.Node)))
+            foreach (var block in _blocks.Where(b => b.Limit != Limit.Set && b.Waits && !HasAlreadyExited(b.Node)))
             {
                 var limits = _blocks.Where(b => b.Limit != Limit.None && MayBeSameProgram(b, block) && MayBothRun(b.Node, block.Node)).ToList();
                 var expiries = limits.Where(l => l.Waits && l.Limit == Limit.Set && l.Node.SpanStart < block.Node.SpanStart).Select(l => WhenItRunsOut(EndOf(l.Node), block.Node)).ToList();
                 if (expiries.Contains(Expiry.Ends))
                 {
+                    continue;
+                }
+
+                if (_killedAlongside)
+                {
+                    _onlyStoppedAlongside = true;
                     continue;
                 }
 

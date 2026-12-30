@@ -4,7 +4,9 @@
     <AssemblyName>imara</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="CodeGraph.Processes" Version="0.1.0" />
     <PackageReference Include="CodeGraph.Workspaces" Version="0.1.0" />
+    <PackageReference Include="TreeSitter.DotNet" Version="1.3.0" />
     <!-- MSBuild itself comes from the installed SDK; the package copy must not ship at runtime (MSBL001). -->
     <PackageReference Include="Microsoft.Build.Framework" Version="17.11.48" ExcludeAssets="runtime" PrivateAssets="all" />
   </ItemGroup>

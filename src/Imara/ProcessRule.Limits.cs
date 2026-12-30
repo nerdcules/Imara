@@ -38,6 +38,35 @@ internal static partial class ProcessRule
             return found == Expiry.GoesOn && calls.Any(c => c.ArgumentList.Arguments.Any(a => IsProcess(a.Expression))) ? Expiry.Unknown : found;
         }
 
+        private bool IsToken(ExpressionSyntax argument) => model.GetTypeInfo(argument, cancellationToken).ConvertedType?.Name == "CancellationToken";
+
+        /// <summary>True when code outside the method's own flow can stop the program: a local function, or another member through the variable it is kept in.</summary>
+        private bool CanBeStoppedElsewhere()
+        {
+            var around = _body.Ancestors().OfType<TypeDeclarationSyntax>().FirstOrDefault() ?? _body;
+            var kept = _body.DescendantNodes().OfType<AssignmentExpressionSyntax>().Where(a => IsProcess(a.Left)).Select(a => Symbol(a.Left)).OfType<ISymbol>()
+                .Where(s => s is IFieldSymbol or IPropertySymbol || s.DeclaringSyntaxReferences.Any(r => !_body.Span.Contains(r.Span))).ToHashSet<ISymbol>(SymbolEqualityComparer.Default);
+            return _body.DescendantNodes().OfType<LocalFunctionStatementSyntax>().Any(f => f.DescendantNodes().OfType<InvocationExpressionSyntax>().Any(IsKill))
+                || (kept.Count > 0 && around.DescendantNodes().OfType<InvocationExpressionSyntax>().Any(c => !_body.Span.Contains(c.Span) && KilledBy(c) is { } killed && kept.Contains(killed)));
+        }
+
+        /// <summary>The variable in <c>p.Kill()</c> or <c>p?.Kill()</c>.</summary>
+        private ISymbol? KilledBy(InvocationExpressionSyntax call) => NameOf(call)?.StartsWith("Kill", StringComparison.Ordinal) != true ? null
+            : call.Expression switch
+            {
+                MemberAccessExpressionSyntax member => Symbol(member.Expression),
+                MemberBindingExpressionSyntax => call.Ancestors().OfType<ConditionalAccessExpressionSyntax>().FirstOrDefault() is { } access ? Symbol(access.Expression) : null,
+                _ => null,
+            };
+
+        /// <summary>The program was given to other code before this point, which may have waited for it or stopped it.</summary>
+        private bool HandedOnBefore(SyntaxNode wait) => _body.DescendantNodes().OfType<ArgumentSyntax>()
+            .Any(a => a.SpanStart > _start.SpanStart && a.Span.End < wait.SpanStart && IsProcess(a.Expression) && !RunsAlongside(a) && MayBothRun(a, wait));
+
+        /// <summary>Inside <c>if (p.HasExited)</c>, so there is nothing left to wait for.</summary>
+        private static bool HasAlreadyExited(SyntaxNode wait) => wait.Ancestors().OfType<IfStatementSyntax>()
+            .Any(i => i.Statement.Span.Contains(wait.Span) && i.Condition is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "HasExited" });
+
         private bool IsKill(InvocationExpressionSyntax call) => NameOf(call)?.StartsWith("Kill", StringComparison.Ordinal) == true
             && call.Expression is MemberAccessExpressionSyntax { Expression: var killed } && IsProcess(killed);
 
@@ -173,7 +202,7 @@ internal static partial class ProcessRule
             var name = NameOf(call) ?? "";
             var writes = call.Expression is MemberAccessExpressionSyntax { Expression: var to } && IsInput(to) && name.StartsWith("Write", StringComparison.Ordinal);
             var given = call.ArgumentList.Arguments;
-            if (RunsAlongside(call) || !(writes || given.Any(a => IsInput(a.Expression))) || given.Any(a => LimitOf(a.Expression) == Limit.Set))
+            if (RunsAlongside(call) || !(writes || given.Any(a => IsInput(a.Expression))) || given.Any(a => IsToken(a.Expression) && LimitOf(a.Expression) == Limit.Set))
             {
                 return false;
             }

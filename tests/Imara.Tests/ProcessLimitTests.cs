@@ -97,6 +97,7 @@ public sealed class ProcessLimitTests
     [InlineData("var w = p.StandardInput; w.WriteLine(text);", false)]
     [InlineData("await p.StandardInput.WriteAsync(text);", false)]
     [InlineData("new System.IO.MemoryStream().CopyTo(p.StandardInput.BaseStream);", false)]
+    [InlineData("var b = new byte[99]; p.StandardInput.BaseStream.Write(b, 0, b.Length);", false)]
     [InlineData("p.StandardInput.WriteLine(\"exit\"); p.StandardInput.Close();", true)]
     [InlineData("await p.StandardInput.WriteAsync(text.AsMemory(), c.Token);", true)]
     public void Input_that_is_written_without_a_limit_is_never_safe(string write, bool safe)
@@ -111,6 +112,18 @@ public sealed class ProcessLimitTests
     [InlineData("if (!Task.Run(() => p.WaitForExit()).Wait(5000)) p.Kill();", true)]
     public void A_wait_inside_a_task_that_is_waited_for_counts(string wait, bool safe) =>
         Assert.Equal(safe ? Verdict.Safe : Verdict.Unsafe, Site("using var p = Process.Start(info); p.BeginOutputReadLine(); p.BeginErrorReadLine(); " + wait + " return null;").Verdict);
+
+    // From the trial on 98 unseen projects.
+    [Theory]
+    [InlineData("using var p = Process.Start(info); var o = p.StandardOutput.ReadToEndAsync(); var e = p.StandardError.ReadToEndAsync(); Use(p); return o.Result + e.Result;", "The program is handed to other code.")]
+    [InlineData("using var p = Process.Start(info); p.BeginErrorReadLine(); using var r = token.Register(End); var o = p.StandardOutput.ReadToEnd(); return o; void End() { p.Kill(); }", "Something that runs alongside stops the program, which this check does not follow.")]
+    [InlineData("cancellable = Process.Start(info); cancellable.BeginOutputReadLine(); cancellable.BeginErrorReadLine(); cancellable.WaitForExit(); return null;", "The program is kept in a field, so other methods read or stop it.")]
+    [InlineData("using var p = Process.Start(info); p.BeginOutputReadLine(); await Task.Delay(1000); if (p.HasExited) { return await p.StandardError.ReadToEndAsync(); } return null;", "Nothing here waits for the program.")]
+    public void A_wait_that_something_else_may_end_is_not_called_unsafe(string body, string reason)
+    {
+        var site = Site(body);
+        Assert.Equal((Verdict.NotJudged, reason), (site.Verdict, site.Reason));
+    }
 
     [Theory]
     [InlineData("kept = Process.Start(info); return null;", "The program is kept in a field, so other methods read or stop it.")]

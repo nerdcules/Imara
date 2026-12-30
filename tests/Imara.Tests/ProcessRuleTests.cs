@@ -24,7 +24,8 @@ public sealed class ProcessRuleTests
         var compilation = Compile($$"""
             class C
             {
-                Process kept;
+                Process kept, cancellable;
+                void Cancel() => cancellable?.Kill();
                 int unset; int never = -1; readonly int five = 5000; static readonly TimeSpan Minute = TimeSpan.FromMinutes(1);
                 static void Use(Process p) { }
                 async Task<{{returns}}> M(CancellationToken token, bool capture = true, int longest = Timeout.Infinite)

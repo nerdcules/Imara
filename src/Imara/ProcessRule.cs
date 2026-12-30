@@ -116,6 +116,7 @@ internal static partial class ProcessRule
         private SyntaxNode _body = null!;
         private SyntaxNode _start = null!;
         private bool _writesInput;
+        private bool _handedOn;
         private bool _unclear;
         private bool _callerDecides;
         private bool _escapes;
@@ -146,11 +147,11 @@ internal static partial class ProcessRule
             _redirected.Count == 0 ? "Whether it captures the output is decided elsewhere."
             : _keptInMember ? "The program is kept in a field, so other methods read or stop it."
             : _programs.Count > 1 ? "It runs several programs."
-            : _escapes && !_redirected.All(_firstRead.ContainsKey) ? "The program is handed to other code."
+            : _handedOn || (_escapes && !_redirected.All(_firstRead.ContainsKey)) ? "The program is handed to other code."
             : _killedAlongside && !_blocks.Any(b => b.Limit == Limit.Set) ? "Something that runs alongside stops the program, which this check does not follow."
             : _unclear ? "It is not clear what happens when the time limit runs out."
             : _callerDecides ? "The caller decides when it stops waiting."
-            : !_blocks.Any(b => b.Limit == Limit.Set) ? _blocks.Count == 0 ? "Nothing here waits for the program." : "It is not clear what ends the wait."
+            : !_blocks.Any(b => b.Limit == Limit.Set) ? _blocks.All(b => HasAlreadyExited(b.Node)) ? "Nothing here waits for the program." : "It is not clear what ends the wait."
             : !_redirected.All(_emptied.Contains) ? "It stops reading before the output ends."
             : _writesInput ? "It writes input with no time limit, which can block if the program does not read it."
             : null;
@@ -386,7 +387,8 @@ internal static partial class ProcessRule
                 return problems;
             }
 
-            foreach (var block in _blocks.Where(b => b.Limit != Limit.Set && b.Waits && !_killedAlongside))
+            _killedAlongside |= CanBeStoppedElsewhere();
+            foreach (var block in _blocks.Where(b => b.Limit != Limit.Set && b.Waits && !_killedAlongside && !HasAlreadyExited(b.Node)))
             {
                 var limits = _blocks.Where(b => b.Limit != Limit.None && MayBeSameProgram(b, block) && MayBothRun(b.Node, block.Node)).ToList();
                 var expiries = limits.Where(l => l.Waits && l.Limit == Limit.Set && l.Node.SpanStart < block.Node.SpanStart).Select(l => WhenItRunsOut(EndOf(l.Node), block.Node)).ToList();
@@ -407,6 +409,12 @@ internal static partial class ProcessRule
                 {
                     _unclear |= expiries.Contains(Expiry.Unknown);
                     _callerDecides |= others.Contains(Expiry.Ends);
+                    continue;
+                }
+
+                if (HandedOnBefore(block.Node))
+                {
+                    _handedOn = true;
                     continue;
                 }
 
@@ -549,7 +557,7 @@ internal static partial class ProcessRule
 
         /// <summary>The limit a call is given: a time, or a token. The numbers given to a read are sizes.</summary>
         private Limit LimitOf(InvocationExpressionSyntax call) =>
-            call.ArgumentList.Arguments.Where(a => ReadBy(call) is null || model.GetTypeInfo(a.Expression, cancellationToken).ConvertedType?.Name == "CancellationToken")
+            call.ArgumentList.Arguments.Where(a => ReadBy(call) is null || IsToken(a.Expression))
                 .Select(a => LimitOf(a.Expression)).FirstOrDefault(l => l is not null) ?? Limit.None;
 
         /// <summary>Null when the argument is neither a time nor a token.</summary>

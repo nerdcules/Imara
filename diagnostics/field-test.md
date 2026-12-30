@@ -13,8 +13,8 @@ The projects were not built. The files of each were compiled together against .N
 | All 14, second version | 22 of 22 | 3 of 3 |
 | **12 unseen projects, second version unchanged** | **68 of 72** | **23 of 27** |
 | All 26, third version | 92 of 92 | 27 of 28 |
-| **98 unseen projects, fourth version** (`1f46026`) | 5 wrong found in about 100 read, of 224 | **25 of 27** |
-| **131 unseen projects, fifth version** (`7985bdb`) | **40 of 40** in a random sample, of 360 | **20 of 22** |
+| **98 unseen projects, fourth version** (`c6871c1`) | 5 wrong found in about 100 read, of 224 | **25 of 27** |
+| **131 unseen projects, fifth version** (`2ba40f5`) | **40 of 40** in a random sample, of 360 | **20 of 22** |
 
 **The rows in bold are the guide to how the rule does on new code.** The third and fifth rows are measured on code the rule was tuned on.
 

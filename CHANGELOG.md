@@ -1,10 +1,12 @@
 # Changes
 
-## Not released yet
+## 0.1.4
 
 - `imara copies` starts faster and is about a third quicker, as native code. It no longer needs .NET, and neither do repeated code and missed copies in VS Code.
 - `imara check` answers sooner: about a fifth on a small solution. It also runs on a computer that has only a newer .NET than 10.
 - Fixed: a C# check that was stopped while it started could leave a `dotnet` process running.
+
+To update from 0.1.3, choose **Imara: Check for Updates** in VS Code. Otherwise run the install line again, then reload VS Code. [How to install](https://github.com/nerdcules/Imara#install)
 
 ## 0.1.3
 

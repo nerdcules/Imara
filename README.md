@@ -31,7 +31,7 @@ The examples below write `imara`. For that to work, add the folder to your `PATH
 
 ### For Claude Code
 
-A skill lets Claude Code use Imara by itself: after it changes a function, it looks for copies that still have the old code. It needs the program from above. In Claude Code, type these two lines, one at a time:
+A skill lets Claude Code use Imara by itself: after it changes a function, it looks for copies that still have the old code. It can also explain a diagnostic report from the VS Code extension. It needs the program from above. In Claude Code, type these two lines, one at a time:
 
 ```
 /plugin marketplace add nerdcules/Imara

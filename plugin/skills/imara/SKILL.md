@@ -1,6 +1,6 @@
 ---
 name: imara
-description: Checks code with the imara program. Use it after changing a function in a C#, TypeScript, JavaScript or Python git repository, before committing or calling the work done, to find copies of that function that still have the old code. Use it when asked about duplicated, repeated or copy-pasted code, or about cleaning up AI-written code. In C#, also use it after writing or changing code that runs another program (Process.Start) or downloads a stream (HttpClient), and when asked why something hangs.
+description: Checks code with the imara program. Use it after changing a function in a C#, TypeScript, JavaScript or Python git repository, before committing or calling the work done, to find copies of that function that still have the old code. Use it when asked about duplicated, repeated or copy-pasted code, or about cleaning up AI-written code. In C#, also use it after writing or changing code that runs another program (Process.Start) or downloads a stream (HttpClient), and when asked why something hangs. Use it too when given an Imara diagnostic report or log, or when Imara is slow or did not read a project.
 ---
 
 # Imara
@@ -57,6 +57,37 @@ Exit code 0: nothing found. 1: methods that can hang. 2: some projects were not 
 - **Safe**: right most of the time, not always.
 
 It covers only programs whose output is captured, and `HttpClient` downloads read as a stream. "No problems found" says nothing about other ways to hang.
+
+## Reading a diagnostic report
+
+The VS Code extension writes one with **Imara: Create Diagnostic Report**. It holds only numbers and fixed words, never code or names. `solution=2` is the second solution in the list "What was read" in the Imara side bar, and `project=2` the second project there: ask the user which one that is.
+
+Start with the lines marked WARN, then `causes=` on the other lines. A cause can stand on a line that worked: with `notChecked=0` it did no harm.
+
+| Cause | What to do |
+|---|---|
+| `needs-dotnet-10` | Install the .NET 10 SDK, then restart VS Code. |
+| `net-framework-pack-missing` | Matters only if `notChecked` is above 0: install the .NET Framework Developer Pack for the version that the project targets. |
+| `packages-missing`, `not-restored` | Restore the packages: `dotnet restore`, or for a project with `packages.config` Restore NuGet Packages in Visual Studio. |
+| `import-missing`, `sdk-missing` | The project needs build files that are not on this computer, often a Visual Studio workload or the SDK that `global.json` names. Check with a normal build. |
+| `nothing-loaded` | No C# project loaded. Run `imara check` on that file and read its messages. |
+| `not-in-git` | Normal for a folder that only holds repositories. A project that is itself not in git is not read for copies. |
+| `owned-by-another-account` | Git refuses the folder. The user can trust it with `git config --global --add safe.directory <folder>`: ask first. |
+| `no-commit`, `no-code` | Nothing to compare with yet, or no source file that git tracks. |
+| `timeout` | A scan was stopped, after 2 minutes for copies or 5 for one solution. See below. |
+| `no-imara-program`, `wrong-setting` | Install the extension again, or correct `imara.path` or `imara.solution`. |
+| `architecture-mismatch` | A warning from MSBuild about 32 and 64 bit. It needs nothing done if `notChecked` is 0. |
+| `not-found` | On `git did not run`: git is not installed or not on the `PATH`. Elsewhere, a file has gone since the scan: scan again. |
+| `no-access` | A file or program may not be opened. Look at its permissions and at antivirus software. |
+| `out-of-memory` | Compare `memoryMb` with `memoryGb` on the first line. Check a smaller solution with `imara.solution`. |
+| `other` | The report cannot say more. Run the same check in a terminal, where the full message shows. |
+
+For a slow scan, compare the times on its line, in milliseconds:
+
+- `copies read`: `readMs` grows with the number of files, `compareMs` with the number of functions, `historyMs` with the git history. If `files` is far more than the user wrote, git may track generated or bundled code.
+- `hangs checked`: `loadMs` is MSBuild loading the solution, `compileMs` the compiler, `judgeMs` Imara itself. When loading is slow, set `imara.solution` to a smaller solution, or `imara.hangChecks` to `manual`.
+
+Lines with `unexpected error` or `page failed` are faults in Imara. Suggest that the user reports them at https://github.com/nerdcules/Imara/issues with the report, after reading it. Do not send it yourself.
 
 ## Tell the user
 

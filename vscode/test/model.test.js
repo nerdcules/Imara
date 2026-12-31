@@ -160,3 +160,51 @@ test('what was not read is named with its reason', () => {
   assert.match(rows[2].text, /restore the packages first\): A$/);
   assert.match(rows[3].text, /No\. Results from before are still shown\.$/);
 });
+test('a folder that was copied whole is one pair, not one for each folder below it', () => {
+  const twins = (path, name) => group(0, 10, f(`core/portal/${path}`, name), f(`core/portal-us/${path}`, name));
+  const groups = [twins('Web/A.cs', 'a'), twins('Web/Api/B.cs', 'b'), group(0, 10, f('core/portal/Web/A.cs', 'c'), f('core/tools/C.cs', 'd'))];
+  const { cells, names, nodes } = buildGrid(groups, [], 'folders');
+  assert.deepEqual(cells.map((c) => [c.a, c.b, c.lines, c.groups.length]), [['core/portal', 'core/portal-us', 20, 2], ['core/portal/Web', 'core/tools', 10, 1]]);
+  assert.equal(names[0], 'core/portal');
+  assert.equal(nodes[0].language, 'C#');
+  assert.equal(between(groups, { a: 'core/portal', b: 'core/portal-us', by: 'folders' }).length, 2);
+});
+test('names are as short as they can be, and never the same', () => {
+  const { short } = require('../media/map');
+  assert.deepEqual(short(['ui/a/index.ts', 'ui/b/index.ts', 'ui/b/total.ts', 'x']), ['a/index.ts', 'b/index.ts', 'total.ts', 'x']);
+  assert.deepEqual(short(['a', 'b/a', 'c/b/a']), ['a', 'b/a', 'c/b/a']);
+});
+test('a language can be chosen, and each file has one', () => {
+  const { languageOf } = require('../media/map');
+  assert.deepEqual(['a.cs', 'a.tsx', 'a.mts', 'a.js', 'a.cjs', 'a.jsx', 'a.py', 'a.go'].map(languageOf), ['C#', 'TypeScript', 'TypeScript', 'JavaScript', 'JavaScript', 'JavaScript', 'Python', undefined]);
+  const state = { copies: [group(0, 9, f('a.py', 'a'), f('b.py', 'b')), group(0, 9, f('a.ts', 'a'), f('b.ts', 'b'))], missed: [], sites: [site('A.Run', 'Unsafe')] };
+  assert.deepEqual(Object.values(filter(state, { languages: ['Python', 'C#'] })).map((l) => l.length), [1, 0, 1]);
+});
+test('the steps show what is done, running and still to come', () => {
+  const { steps } = require('../media/map');
+  const state = { status: { copies: { state: 'running' }, hang: { state: 'running', what: 'A.sln', at: 2, of: 3 } }, steps: { copies: { done: [], now: { done: 100, of: 700 } }, hang: { done: ['load'] } }, projects: [{ name: 'ui' }], targets: [{}, {}, {}], ...nothing };
+  const how = (check) => steps(state, check).map((s) => s.state).join();
+  assert.equal(how('copies'), 'done,running,waiting,waiting,waiting');
+  assert.equal(steps(state, 'copies')[1].text, '100 of 700 files');
+  assert.equal(how('hang'), 'done,done,running,waiting,waiting');
+  assert.equal(steps(state, 'hang')[0].text, '2 of 3: A.sln');
+  state.steps.copies = { done: ['read', 'compare', 'history', 'group'] };
+  assert.equal(how('copies'), 'done,done,done,done,running');
+  state.status = { copies: { state: 'done' }, hang: { state: 'none' } };
+  assert.equal(how('copies'), 'done,done,done,done,done');
+  assert.equal(how('hang'), 'off,off,off,off,off');
+});
+test('copies say in which folders or files they are', () => {
+  const { apart, spread, versus } = require('../media/map');
+  const [us, uk] = [f('core/portal-us/Web/A.cs', 'Get', 130), f('core/portal/Web/A.cs', 'Get', 130)];
+  assert.deepEqual(apart([us.file, uk.file]), [['core/', 'portal-us', '/Web/A.cs'], ['core/', 'portal', '/Web/A.cs']]);
+  assert.equal(spread([us, uk]), 'in portal-us and portal');
+  assert.equal(versus(us, uk), 'Get: portal-us ↔ portal');
+  // One path inside the other, a file in the top folder, and one file.
+  assert.equal(spread([f('x/A.cs', 'a'), f('x/y/A.cs', 'b')]), 'in A.cs and y/A.cs');
+  assert.equal(versus(f('A.cs', 'a'), f('x/B.cs', 'b')), 'a (A.cs) ↔ b (x/B.cs)');
+  assert.equal(versus(f('A.cs', 'a', 1), f('A.cs', 'a', 9)), 'a: line 1 ↔ line 9');
+  assert.equal(spread([f('A.cs', 'a'), f('A.cs', 'b')]), 'in one file');
+  assert.equal(spread(['a', 'b', 'c', 'd'].map((n) => f(`${n}.ts`, n))), 'in 4 files');
+  for (const files of [['a/b.ts', 'a/b/b.ts'], ['a/a/a.ts', 'a/a.ts'], ['a.ts', 'b/a.ts']]) assert.deepEqual(apart(files).map((p) => p.join('')), files);
+});

@@ -4,6 +4,14 @@
 
 Imara finds places where code does the same job in several ways and some of them are wrong. *Imara* is Swahili for strong, firm and stable.
 
+| What it finds | C# | TypeScript | JavaScript | Python |
+|---|:-:|:-:|:-:|:-:|
+| **Repeated code:** functions that exist more than once | ✓ | ✓ | ✓ | ✓ |
+| **Missed copies:** you changed one, and another still has the old code | ✓ | ✓ | ✓ | ✓ |
+| **Methods that can hang:** they run a program or download something, and can wait for ever | ✓ | – | – | – |
+
+Use it in a terminal, in [VS Code](vscode), or let [Claude Code](plugin) use it by itself.
+
 ## Install
 
 First install [git](https://git-scm.com) and the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), if you don't have them. Then open a terminal and paste one line.
@@ -25,7 +33,7 @@ This picks the right files for your computer, checks them, and installs:
 - the `imara` program, in the folder `.imara/bin` in your home folder;
 - the [VS Code extension](vscode), if you have VS Code. To see it, open a project, press `Ctrl+Shift+P` (`Cmd+Shift+P` on a Mac) and choose **Imara: Open Live View**.
 
-Run the same line again to update. You can read the scripts first: [install.ps1](install.ps1), [install.sh](install.sh). To install by hand, or if something goes wrong, see [Installing by hand](#installing-by-hand).
+Run the same line again to update both. The extension can also update itself: **Imara: Check for Updates**. You can read the scripts first: [install.ps1](install.ps1), [install.sh](install.sh). To install by hand, or if something goes wrong, see [Installing by hand](#installing-by-hand).
 
 The examples below write `imara`. For that to work, add the folder to your `PATH`, or write the full path: `~/.imara/bin/imara`.
 
@@ -38,7 +46,7 @@ A skill lets Claude Code use Imara by itself: after it changes a function, it lo
 /plugin install imara@imara
 ```
 
-The skill is one file: [SKILL.md](plugin/skills/imara/SKILL.md).
+[How the skill works](plugin), with a diagram and six scenarios. The skill itself is one file: [SKILL.md](plugin/skills/imara/SKILL.md).
 
 ## Code that exists more than once
 
@@ -151,9 +159,9 @@ The two checks work separately:
 
 ## In VS Code
 
-The extension in [`vscode`](vscode) draws all of this as you work, for every project in the window: which files repeat each other, which copies your last change missed, and which methods can hang.
+The extension in [`vscode`](vscode) draws all of this as you work, for every project in the window: what Imara is doing, which folders and files repeat each other, which copies your last change missed, and which C# methods can hang.
 
-[![The live view of a made-up shop with an Angular, a .NET 10 and a .NET Framework 4.8 project](vscode/media/screenshot.png)](vscode)
+[![The live view of a made-up shop with TypeScript, C# and Python projects: the steps of both checks, three missed copies, and a map of the folders that repeat each other](vscode/media/screenshot.png)](vscode)
 
 ## CodeGraph
 

@@ -179,6 +179,13 @@ public sealed class CopiesTests : IDisposable
     }
 
     [Fact]
+    public void What_was_read_is_counted_by_language()
+    {
+        Commit("first", ("a.ts", Save("save")), ("b.tsx", Save("store")), ("c.mjs", Save("keep")), ("d.cs", "class C { void M() { } }"), ("e.py", "def f():\n    pass\n"), ("f.go", "package main"));
+        Assert.Equal([("C#", 1), ("JavaScript", 1), ("Python", 1), ("TypeScript", 2)], Check().Languages!.OrderBy(l => l.Name, StringComparer.Ordinal).Select(l => (l.Name, l.Files)));
+    }
+
+    [Fact]
     public void A_folder_without_git_or_without_code_is_never_called_clean()
     {
         var (output, error) = (new StringWriter(), new StringWriter());
@@ -207,6 +214,26 @@ public sealed class CopiesTests : IDisposable
         Assert.Equal(extension is not null, group.Advice.Contains("extension method", StringComparison.Ordinal));
         Assert.Contains(extension ?? "", group.Advice, StringComparison.Ordinal);
         Assert.Equal(path != "a.cs", group.Advice.Contains("They differ only in 20 / 50: make that a parameter.", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("x.csproj", "a library that all of these projects reference")]
+    [InlineData("package.json", "a static class")] // Says nothing about C#.
+    public void A_folder_that_was_copied_whole_is_named_and_its_projects_are_kept_apart(string projectFile, string expected)
+    {
+        const string Code = "static class A { static string Slug(string title, int most) {\nvar x = title.Trim();\nfor (var i = 0; i < x.Length; i++) { if (x[i] == most) { x = x.Replace(most, i); }\nelse { x = x + i * 2; } }\nlog(x, most, title);\nsend(x, title, most, x.Length);\nreturn x.Substring(0, 20); } }";
+        Commit("first", ("core/portal/Web/A.cs", Code), ("core/portal-us/Web/A.cs", Code), ($"core/portal/{projectFile}", "{}"), ($"core/portal-us/Web/{projectFile}", "{}"));
+        var advice = Assert.Single(Check().Groups).Advice;
+        Assert.Contains("the same path in portal-us and portal, so one folder may be a copy", advice, StringComparison.Ordinal);
+        Assert.Contains("If they are meant to stay separate, make every repair in each of them.", advice, StringComparison.Ordinal);
+        Assert.Contains(expected, advice, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Files_that_only_share_a_name_are_not_called_a_copied_folder()
+    {
+        Commit("first", ("one/index.ts", Save("save")), ("two/index.ts", Save("save")));
+        Assert.DoesNotContain("same path", Assert.Single(Check().Groups).Advice, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -25,6 +25,7 @@ class Live {
     this.targets = [];
     this.found = { copies: null, missed: null };
     this.status = { copies: { state: 'waiting' }, hang: { state: 'waiting' } };
+    this.steps = { copies: { done: [] }, hang: { done: [] } };
     this.log = [];
     this.history = [];
     this.changed = new vscode.EventEmitter();
@@ -142,6 +143,18 @@ class Live {
     this.changed.fire('state');
   }
 
+  /** Follows one run of the program, for the picture of what is going on. */
+  follow(check) {
+    this.steps[check] = { done: [] };
+    this.changed.fire('progress');
+    return ({ part, done, of }) => {
+      const { steps } = this;
+      if (of) steps[check].now = { done, of };
+      else steps[check] = { done: [...new Set([...steps[check].done, part])] };
+      this.changed.fire('progress');
+    };
+  }
+
   /** Takes in a new result: the copies, or the methods of one solution. */
   take(of, result) {
     const time = Date.now();
@@ -155,7 +168,7 @@ class Live {
     const started = Date.now();
     const projects = this.projects.filter((p) => p.git);
     if (!projects.length) return this.set('copies', { state: 'none' });
-    this.set('copies', { ...this.status.copies, state: 'running', what: projects.length === 1 ? projects[0].name : `${projects.length} projects` });
+    this.set('copies', { ...this.status.copies, state: 'running', started, what: projects.length === 1 ? projects[0].name : `${projects.length} projects` });
     const done = () => this.set('copies', { state: 'done', time: Date.now(), took: Date.now() - started });
     try {
       const imara = this.imara();
@@ -164,7 +177,7 @@ class Live {
       const program = [];
       const heard = (h) => program.push(h);
       const [copies, changed] = await Promise.all([
-        runImara(imara, roots(projects), { ...this.options(COPIES_SECONDS), heard }),
+        runImara(imara, roots(projects), { ...this.options(COPIES_SECONDS), heard, progress: this.follow('copies') }),
         // A repository without a commit has nothing to compare with.
         committed.length ? runImara(imara, [...roots(committed), '--changed'], this.options(COPIES_SECONDS)) : { missed: [] },
       ]);
@@ -172,6 +185,7 @@ class Live {
         const { files, functions, error } = copies.folders[i];
         Object.assign(p, { files, functions, error, state: error ? 'failed' : files ? 'done' : 'no-code' });
       });
+      this.languages = copies.languages;
       this.take(this.found, readable(copies, projects, changed, committed));
       const { missed, repeated, extraLines } = numbers(this.results);
       this.diagnostics.info('copies read', { ms: Date.now() - started, ...parts(copies), kb: program[0].kb, repositories: projects.length, files: copies.files, functions: copies.functions, groups: repeated, extraLines, missed });
@@ -200,7 +214,7 @@ class Live {
   async scanHang() {
     const started = Date.now();
     if (!this.targets.length) {
-      this.set('hang', { ...this.status.hang, state: 'running', what: 'looking for solutions' });
+      this.set('hang', { ...this.status.hang, state: 'running', started, what: 'looking for solutions', at: 0 });
       const before = this.checked ?? [];
       const targets = await this.findTargets();
       this.targets = targets.map((t) => ({ ...before.find((b) => b.file === t.file), ...t, name: this.show(t.file), state: 'waiting', due: true }));
@@ -218,9 +232,9 @@ class Live {
       }
       const began = Date.now();
       let heard;
-      this.set('hang', { ...this.status.hang, state: 'running', what: target.name });
+      this.set('hang', { ...this.status.hang, state: 'running', started, what: target.name, at: targets.indexOf(target) + 1, of: Math.min(targets.length, MOST_TARGETS) });
       try {
-        const result = await runImara(this.imara(), ['check', target.file], { ...this.options(HANG_SECONDS), heard: (h) => (heard = h) });
+        const result = await runImara(this.imara(), ['check', target.file], { ...this.options(HANG_SECONDS), heard: (h) => (heard = h), progress: this.follow('hang') });
         const sites = result.sites.filter((s) => s.verdict !== 'NotApplicable').map((s) => ({ ...s, file: this.show(path.resolve(path.dirname(target.file), s.file)) }));
         this.take(target, { sites, notChecked: result.notChecked, state: 'done', error: null });
         const of = (verdict) => sites.filter((s) => s.verdict === verdict).length;
@@ -285,6 +299,9 @@ class Live {
       projects: this.projects.map(({ name, state, error, files, functions }) => ({ name, state, error, files, functions, old: !!this.found.copies })),
       targets: this.targets.map(({ name, state, error, notChecked, sites }) => ({ name, state, error, notChecked, methods: sites?.length, old: !!sites })),
       ...this.results,
+      languages: this.languages,
+      steps: this.steps,
+      update: this.update,
       history: this.history,
       log: this.log,
       touched: this.touchedFile,

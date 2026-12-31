@@ -5,9 +5,12 @@ namespace Imara.Copies;
 /// <summary>One of the folders that were given. <see cref="Error"/> says why it, or the changes in it, could not be read.</summary>
 internal sealed record ReadFolder(string Folder, int Files, int Functions, string? Error = null);
 
+/// <summary>How much was read in one language.</summary>
+internal sealed record ReadLanguage(string Name, int Files, int Functions);
+
 /// <summary>What the copies in one or more repositories show.</summary>
 /// <param name="Since">Set when only the changes since a commit were looked at.</param>
-internal sealed record CopiesResult(IReadOnlyList<MissedChange> Missed, IReadOnlyList<CopyGroup> Groups, IReadOnlyList<ReadFolder> Folders, string? Since = null, Stopwatches? Times = null)
+internal sealed record CopiesResult(IReadOnlyList<MissedChange> Missed, IReadOnlyList<CopyGroup> Groups, IReadOnlyList<ReadFolder> Folders, string? Since = null, Stopwatches? Times = null, IReadOnlyList<ReadLanguage>? Languages = null)
 {
     public int Files => Folders.Sum(f => f.Files);
 
@@ -60,6 +63,7 @@ internal static class CopiesCommand
         var times = new Stopwatches();
         var read = new List<ReadFolder>();
         var functions = new List<Function>();
+        var sources = new List<SourceFile>();
         var histories = new List<(GitHistory History, IReadOnlyList<FileChange>? Changes, int Repository)>();
         var roots = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         try
@@ -86,9 +90,19 @@ internal static class CopiesCommand
                 // shadcn/ui, which many apps are built with, puts its stock components in the app's own folder.
                 var hasStock = repository.Files.Any(f => Path.GetFileName(f) == "components.json");
                 var index = read.Count;
-                var files = repository.Files.Where(f => SourceFile.IsSupported(f) && !IsLeftOut(f) && !(hasStock && f.Contains("components/ui/", StringComparison.Ordinal))).AsParallel().AsOrdered()
-                    .Select(f => Path.Combine(repository.Root, f) is var full && File.Exists(full) ? SourceFile.Parse(f, File.ReadAllText(full), index) : null)
-                    .OfType<SourceFile>().ToList();
+                var projects = new Projects(repository.Files);
+                var names = repository.Files.Where(f => SourceFile.IsSupported(f) && !IsLeftOut(f) && !(hasStock && f.Contains("components/ui/", StringComparison.Ordinal))).ToList();
+                var started = 0;
+                var files = names.AsParallel().AsOrdered().Select(f =>
+                {
+                    if (Interlocked.Increment(ref started) is var n && n % 100 == 0)
+                    {
+                        Stopwatches.Say("reading", n, names.Count);
+                    }
+
+                    return Path.Combine(repository.Root, f) is var full && File.Exists(full) ? SourceFile.Parse(f, File.ReadAllText(full), index, projects.Of(f)) : null;
+                }).OfType<SourceFile>().ToList();
+                sources.AddRange(files);
                 var before = functions.Count;
                 functions.AddRange(files.SelectMany(f => f.Functions));
                 read.Add(new ReadFolder(folder, files.Count, functions.Count - before, hasCommit ? null : $"it has no commit {since}, so its changes were not looked at"));
@@ -112,7 +126,8 @@ internal static class CopiesCommand
             times.Done("history");
             var groups = since is null ? CopyGroups.Find(pairs, edits) : [];
             times.Done("group");
-            return new CopiesResult(missed, groups, read, since, times);
+            var languages = sources.GroupBy(f => f.Language).Select(g => new ReadLanguage(g.Key, g.Count(), g.Sum(f => f.Functions.Count))).OrderByDescending(l => l.Functions).ThenBy(l => l.Name, StringComparer.Ordinal).ToList();
+            return new CopiesResult(missed, groups, read, since, times, languages);
         }
         finally
         {
@@ -172,7 +187,7 @@ internal static class CopiesCommand
         }
 
         text.WriteLine();
-        text.Write($"Read {result.Functions} functions in {result.Files} files. Test and generated files were left out.");
+        text.Write($"Read {result.Functions} functions in {result.Files} files{(result.Languages is { Count: > 0 } read ? $" ({string.Join(", ", read.Select(l => $"{l.Name} {l.Functions}"))})" : "")}. Test and generated files were left out.");
         if (!all && (rest.Count > 0 || result.Groups.Count > MostGroups))
         {
             text.Write($" --all also lists {rest.Count} other change(s) made in one copy only.");
@@ -251,6 +266,7 @@ internal static class CopiesCommand
         result.Files,
         result.Functions,
         result.Folders,
+        result.Languages,
         Performance = result.Times?.ToJson(),
     }, Json);
 

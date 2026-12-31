@@ -21,21 +21,38 @@ function findImara(setting, extensionFolder) {
  * Runs a program to its end, or stops it when the time is up. Resolves with its output and exit code.
  * The working folder is never the opened project: on Windows a program there could be run in place of git.
  */
-function run(file, args, { seconds, cwd, running }) {
+function run(file, args, { seconds, cwd, running, progress }) {
   return new Promise((resolve, reject) => {
-    const child = execFile(file, args, { cwd, timeout: seconds * 1000, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 * 1024, windowsHide: true, encoding: 'utf8' }, (error, stdout, stderr) => {
+    const env = progress ? { ...process.env, IMARA_PROGRESS: '1' } : process.env;
+    const child = execFile(file, args, { cwd, env, timeout: seconds * 1000, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 * 1024, windowsHide: true, encoding: 'utf8' }, (error, stdout, stderr) => {
       running?.delete(child);
       if (error?.killed) reject(new Error(`Stopped after ${seconds} seconds without an answer.`));
       else if (error && typeof error.code !== 'number') reject(error);
       else resolve({ code: error ? error.code : 0, stdout, stderr });
     });
     running?.add(child);
+    if (progress) follow(child.stderr, progress);
+  });
+}
+
+const PROGRESS = /^imara-progress (\w+)(?: (\d+) (\d+))?\s*$/;
+/** Tells how far the program is: a part that is done, or how much of one. An older program says nothing. */
+function follow(stream, progress) {
+  let rest = '';
+  stream.on('data', (text) => {
+    const lines = (rest + text).split('\n');
+    rest = lines.pop();
+    for (const line of lines) {
+      const [, part, done, of] = PROGRESS.exec(line) ?? [];
+      if (part) progress(of ? { part, done: Number(done), of: Number(of) } : { part });
+    }
   });
 }
 
 /** Runs imara with --json, and tells options.heard what came with the result. Its exit code 1 means "found something"; 2 can still come with results. */
 async function runImara(imara, args, options) {
-  const { code, stdout, stderr } = await run(imara.file, [...imara.args, ...args, '--json'], options);
+  const { code, stdout, stderr: said } = await run(imara.file, [...imara.args, ...args, '--json'], options);
+  const stderr = said.split('\n').filter((l) => !PROGRESS.test(l)).join('\n');
   const text = stdout.trim();
   // What the program said stays with an error, so that its cause can be told apart.
   const failed = (message) => Object.assign(new Error(message), { output: stderr, exit: code });

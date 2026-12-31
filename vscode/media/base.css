@@ -10,6 +10,7 @@
   --missed: var(--vscode-charts-orange, #d18616);
   --bad: var(--vscode-charts-red, #f14c4c);
   --good: var(--vscode-charts-green, #89d185);
+  --blue: var(--vscode-charts-blue, #3794ff); --purple: var(--vscode-charts-purple, #b180d7); --yellow: var(--vscode-charts-yellow, #cca700); --green: var(--vscode-charts-green, #89d185);
   --row: 26px;
 }
 * { box-sizing: border-box; min-width: 0; }
@@ -31,8 +32,11 @@ select:focus-visible, input:focus-visible { outline: 1px solid var(--focus); out
 .fn > button:first-child { flex: 1; padding: 3px 8px; margin-left: -8px; border-radius: 3px; overflow-wrap: anywhere; }
 .fn > button:first-child:hover { background: var(--hover); }
 .fn span { color: var(--soft); }
+.fn span strong { color: var(--ink); font-weight: 600; }
 .advice { color: var(--ink); margin: 6px 0 0; padding-left: 10px; border-left: 3px solid var(--vscode-charts-blue, #3794ff); }
 .compare { color: var(--vscode-textLink-foreground, #4daafc); white-space: nowrap; }
 .compare:hover { text-decoration: underline; }
 .Unsafe { --tone: var(--bad); } .Safe { --tone: var(--good); } .NotJudged { --tone: var(--soft); }
+#tooltip { position: fixed; z-index: 9; top: 0; left: 0; max-width: min(420px, calc(100vw - 16px)); padding: 6px 10px; border-radius: 4px; background: var(--vscode-editorHoverWidget-background, #252526); border: 1px solid var(--vscode-editorHoverWidget-border, #454545); color: var(--vscode-editorHoverWidget-foreground, var(--ink)); box-shadow: 0 2px 8px #0005; white-space: pre-line; overflow-wrap: anywhere; pointer-events: none; animation: appear .12s ease-out; }
+@keyframes appear { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

@@ -75,6 +75,16 @@ test('the real program finds the method that can hang', async (t) => {
   assert.deepEqual(Object.keys(hang.performance.milliseconds), ['load', 'compile', 'judge']);
   assert.deepEqual(hang.sites.map((s) => [s.method, s.verdict]), [['Thumbnails.Resize', 'Unsafe']]);
 });
+test('the real program tells how far it is, and in which languages it read', async () => {
+  const folder = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'imara-')), 'shop');
+  makeShop(folder);
+  const heard = [];
+  let said;
+  const result = await runImara({ file: imaraPath(), args: [] }, ['copies', folder], { seconds: 60, cwd: os.tmpdir(), progress: (p) => heard.push(p.part), heard: (h) => (said = h) });
+  assert.deepEqual(heard, ['read', 'compare', 'history', 'group']);
+  assert.equal(said.stderr.trim(), '');
+  assert.deepEqual(result.languages.map((l) => l.name).sort(), ['C#', 'Python', 'TypeScript']);
+});
 test('the real program finds the copy that a change missed', async (t) => {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'imara-shop-'));
   t.after(() => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5 }));

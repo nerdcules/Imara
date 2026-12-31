@@ -21,11 +21,13 @@ async function until(what, test, seconds = 40) {
 
 exports.run = async () => {
   try {
-    const { live, panel, findings, list, log: diagnostics } = await vscode.extensions.getExtension('nerdcules.imara').activate();
+    const { live, panel, findings, list, log: diagnostics, updates } = await vscode.extensions.getExtension('nerdcules.imara').activate();
     const root = vscode.workspace.workspaceFolders[0].uri.fsPath;
     const office = vscode.workspace.workspaceFolders[1].uri.fsPath;
     const problems = (file) => vscode.languages.getDiagnostics(vscode.Uri.file(path.join(root, file))).filter((d) => d.source === 'Imara');
 
+    const steps = [];
+    live.changed.event((what) => what === 'progress' && steps.push(...live.steps.copies.done, ...live.steps.hang.done));
     await vscode.commands.executeCommand('imara.openLive');
     let ready = false;
     const wrong = [];
@@ -38,6 +40,7 @@ exports.run = async () => {
     // Both repositories hold the same code, so every function has copies in the other one.
     assert.deepEqual(live.results.copies.map((g) => new Set(g.functions.map((f) => f.file.split('/')[0])).size), [2, 2, 2]);
     assert.deepEqual(live.projects.map((p) => [p.name, p.state]), [['shop', 'done'], ['intranet', 'done'], ['legacy', 'no-git']]);
+    assert.deepEqual(live.view().languages.map((l) => l.name).sort(), ['C#', 'Python', 'TypeScript']);
     assert.equal(problems('web/checkout/summary.ts').length, 0);
 
     const uri = vscode.Uri.file(path.join(root, 'web/cart/total.ts'));
@@ -70,6 +73,8 @@ exports.run = async () => {
     assert.deepEqual(live.targets.map((t) => t.name).sort(), ['intranet/Shop.slnx', 'legacy/Legacy.csproj', 'shop/Shop.slnx']);
     for (const t of live.targets) assert.ok(t.sites?.some((s) => s.verdict === 'Unsafe') || t.notChecked?.length, t.name);
     log('ok   every project is checked for hangs, or named as not checked');
+    assert.deepEqual([...new Set(steps)].sort(), ['compare', 'compile', 'group', 'history', 'judge', 'load', 'read']);
+    log('ok   the program tells its steps as it goes');
 
     await panel.heard({ type: 'open', file: '../../outside.ts', line: 1 });
     await panel.heard({ type: 'open', file: 'shop/jobs/feed.py', line: 1 });
@@ -94,6 +99,17 @@ exports.run = async () => {
     assert.deepEqual(wrong, []);
     assert.deepEqual(diagnostics.lines.filter((l) => /page failed|unexpected|left out/.test(l.text)), []);
     log('ok   the pages had no errors');
+
+    // Uses the network and the latest release, so only when asked: it acts as an old version and installs the new one here.
+    if (process.env.IMARA_TEST_UPDATE) {
+      const said = [];
+      const window = { withProgress: vscode.window.withProgress, showInformationMessage: async (text, ...answers) => (said.push(text), answers.find((a) => a === 'Update')), showWarningMessage: async (text) => said.push(text) };
+      Object.assign(updates, { current: '0.1.0', vscode: { ...vscode, window, commands: vscode.commands, env: vscode.env, Uri: vscode.Uri, ProgressLocation: vscode.ProgressLocation } });
+      await updates.asked();
+      log(`     ${said.join(' | ')}`);
+      assert.match(said.at(-1), /is installed\. Reload/);
+      log('ok   an update is found on GitHub, checked and installed');
+    }
 
     await vscode.commands.executeCommand('imara.report');
     const report = vscode.window.activeTextEditor.document.getText();

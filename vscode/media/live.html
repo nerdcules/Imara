@@ -12,64 +12,73 @@
 <header>
   <img src="logo.svg" alt="" width="36" height="36">
   <div><h1 id="name">Imara</h1><p id="status" class="soft" role="status"></p></div>
-  <button id="scan">Scan now</button>
+  <button id="update" class="button second" hidden></button>
+  <button id="scan" class="button" data-tip="Read all projects again, and check every C# solution.">Scan now</button>
 </header>
+<section id="flow" aria-label="What Imara is doing"></section>
 <details id="read"><summary></summary><ul></ul></details>
 <dl id="numbers"></dl>
 <div id="filters">
   <div id="views" class="views" role="group" aria-label="Show">
-    <button data-view="all">Everything</button>
+    <button data-view="all" data-tip="All three kinds of findings.">Everything</button>
     <button data-view="missed">Missed copies</button>
     <button data-view="copies">Repeated code</button>
     <button data-view="hangs">Can hang</button>
   </div>
+  <div id="languages" class="chips" role="group" aria-label="Language"></div>
   <label id="place-label">Project <select id="place"></select></label>
   <input id="text" type="search" placeholder="File or function" aria-label="Show only this file or function">
 </div>
 <main id="main">
-  <section id="copies">
-    <h2>Repeated code <small>C#, TypeScript, JavaScript, Python</small></h2>
+  <section id="missed-part" class="missed">
+    <h2>Missed copies <small data-languages="missed"></small></h2>
+    <p class="soft" data-about="missed"></p>
+    <div id="missed" class="cards"></div>
+  </section>
+  <section id="copies" class="copies">
+    <h2><span id="copies-title">Repeated code</span> <small data-languages="copies"></small></h2>
     <p class="soft" data-about="copies"></p>
-    <div id="levels" class="chips" role="group" aria-label="Compare">
-      <button data-by="files">Files</button>
-      <button data-by="folders">Folders</button>
-      <button data-by="projects">Projects</button>
-      <button data-by="functions">Functions</button>
+    <div id="controls">
+      <div id="shapes" class="views" role="group" aria-label="Picture">
+        <button data-shape="map" data-tip="A line joins two places that repeat each other.">Map</button>
+        <button data-shape="grid" data-tip="Every place against every other: a square for each two that repeat each other.">Grid</button>
+        <button data-shape="functions" data-tip="Each function, joined to its copies. A thicker line means more commits had to edit both.">Functions</button>
+      </div>
+      <div id="levels" class="chips" role="group" aria-label="Compare">
+        <button data-by="folders" data-tip="Compare folders. A folder that was copied whole counts as one.">Folders</button>
+        <button data-by="files">Files</button>
+        <button data-by="projects">Projects</button>
+      </div>
     </div>
     <p id="key" class="soft"></p>
+    <div id="web"><div id="nodes"></div><ol id="pairs"></ol></div>
     <div id="grid"></div>
     <div id="map"></div>
     <button id="all" class="quiet" hidden></button>
   </section>
-  <div id="side">
-    <section id="missed-part">
-      <h2>Missed copies</h2>
-      <p class="soft" data-about="missed"></p>
-      <div id="missed"></div>
-    </section>
-    <section id="groups-part">
-      <h2>Groups of copies</h2>
-      <p class="soft">Imara compares the code. “The same code” means that only the function’s name, layout, comments, text in quotes or numbers differ.</p>
-      <div class="chips"><button data-together="yes">Edited together before</button><button id="pair" title="Show all groups again" hidden></button></div>
-      <div id="groups"></div>
-    </section>
-    <section id="hang-part">
-      <h2>Can hang <small>C# only</small></h2>
-      <p class="soft" data-about="hangs"></p>
-      <div class="chips" id="hang-chips">
-        <button data-verdict="Unsafe">Can hang</button>
-        <button data-verdict="NotJudged">Not judged</button>
-        <button data-verdict="Safe">Safe</button>
-        <button data-job="Program">Programs</button>
-        <button data-job="Download">Downloads</button>
-      </div>
-      <div id="hang"></div>
-    </section>
-    <section id="log-part">
-      <h2>Since you opened this window</h2>
-      <ol id="log"></ol>
-    </section>
-  </div>
+  <section id="groups-part" class="copies">
+    <h2>Groups of copies</h2>
+    <p class="soft">Imara compares the code, not the names. “The same code” means that only the function’s name, layout, comments, text in quotes or numbers differ.</p>
+    <div class="chips"><button data-together="yes" data-tip="Only groups where a commit had to change more than one copy. Those are the most worth merging.">Edited together before</button><button id="pair" data-tip="Show all groups again" hidden></button></div>
+    <div id="groups" class="cards"></div>
+    <button id="more" class="quiet" hidden></button>
+  </section>
+  <section id="hang-part" class="hangs">
+    <h2>Can hang <small data-languages="hangs"></small></h2>
+    <p class="soft" data-about="hangs"></p>
+    <div class="chips" id="hang-chips">
+      <button data-verdict="Unsafe">Can hang</button>
+      <button data-verdict="NotJudged" data-tip="Imara could not tell, and says why. This is not a pass.">Not judged</button>
+      <button data-verdict="Safe" data-tip="Right most of the time, not always.">Safe</button>
+      <button data-job="Program">Programs</button>
+      <button data-job="Download">Downloads</button>
+    </div>
+    <div id="hang"></div>
+  </section>
+  <section id="log-part">
+    <h2>Since you opened this window</h2>
+    <ol id="log"></ol>
+  </section>
 </main>
 <script src="map.js"></script>
 <script src="page.js"></script>

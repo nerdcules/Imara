@@ -1,11 +1,21 @@
 // What the live view shows and counts. Loaded by the page and by the extension, so it uses neither VS Code nor Node.
 'use strict';
 (function (exports) {
-  /** What Imara finds, most urgent first, and what each kind means. */
+  /** The languages, and what Imara looks for in each. */
+  exports.LANGUAGES = {
+    'C#': { files: /\.cs$/i, tone: 'purple', about: 'Repeated code, missed copies, and methods that can hang.' },
+    TypeScript: { files: /\.([mc]?ts|tsx)$/i, tone: 'blue', about: 'Repeated code and missed copies.' },
+    JavaScript: { files: /\.([mc]?js|jsx)$/i, tone: 'yellow', about: 'Repeated code and missed copies.' },
+    Python: { files: /\.py$/i, tone: 'green', about: 'Repeated code and missed copies.' },
+  };
+  exports.languageOf = (file) => Object.keys(exports.LANGUAGES).find((l) => exports.LANGUAGES[l].files.test(file));
+
+  const ALL = 'C#, TypeScript, JavaScript, Python';
+  /** What Imara finds, most urgent first, what each kind means, and in which languages. */
   exports.KINDS = {
-    missed: { title: 'Missed copies', about: 'You changed a function, and a copy of it still has the old code. Check whether the copy needs the same change.' },
-    hangs: { title: 'Can hang', about: 'C# methods that run a program or download something, and can wait for it for ever.' },
-    copies: { title: 'Repeated code', about: 'Functions with the same or nearly the same code in more than one place. A repair in one is easily forgotten in the others.' },
+    missed: { title: 'Missed copies', languages: ALL, about: 'You changed a function, and a copy of it still has the old code. Check whether the copy needs the same change.' },
+    hangs: { title: 'Can hang', languages: 'C# only', about: 'Methods that run a program or download something, and can wait for it for ever.' },
+    copies: { title: 'Repeated code', languages: ALL, about: 'Functions with the same or nearly the same code in more than one place. A repair in one is easily forgotten in the others.' },
   };
   exports.count = (n = 0, one, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
   const { count } = exports;
@@ -46,48 +56,117 @@
   };
 
   const placeOf = (file, by) => (by === 'files' ? file : by === 'projects' ? file.slice(0, file.indexOf('/')) : file.slice(0, Math.max(0, file.lastIndexOf('/'))) || '(top folder)');
-  const lines = (functions) => functions.map((f) => f.lastLine - f.line + 1);
+  const sum = (functions) => functions.reduce((all, f) => all + f.lastLine - f.line + 1, 0);
+
+  /** The places of two functions. When a whole folder was copied, those are the two folders, not each folder below them. */
+  function places2(a, b, by) {
+    if (by === 'folders' && a !== b) {
+      const [x, y] = exports.apart([a, b]);
+      if (x[2].split('/').length > 2) return [x[0] + x[1], y[0] + y[1]];
+    }
+    return [placeOf(a, by), placeOf(b, by)];
+  }
 
   /**
-   * Which files, folders or projects repeat each other: a cell for each pair, and for a place that repeats itself.
-   * A cell counts, for each group of copies, the lines that the place with fewer of them holds.
+   * Each two places that repeat each other, and each place that repeats itself. It counts, for each group of copies, the lines
+   * that the place with fewer of them holds.
    */
-  exports.buildGrid = function buildGrid(groups, missed, by, limit = 24) {
+  function cellsOf(groups, missed, by) {
     const cells = new Map();
-    const cell = (a, b) => {
+    const cell = ([a, b]) => {
       const [x, y] = a < b ? [a, b] : [b, a];
       const key = `${x}\0${y}`;
-      if (!cells.has(key)) cells.set(key, { a: x, b: y, lines: 0, groups: 0, missed: 0 });
+      if (!cells.has(key)) cells.set(key, { a: x, b: y, lines: 0, groups: [], missed: 0 });
       return cells.get(key);
     };
-    const add = (a, b, count) => {
-      const c = cell(a, b);
-      c.lines += count;
-      c.groups++;
-    };
     for (const g of groups) {
-      const held = Object.entries(Object.groupBy(g.functions, (f) => placeOf(f.file, by))).map(([name, functions]) => [name, lines(functions)]);
-      const sum = (l) => l.reduce((x, y) => x + y, 0);
-      held.forEach(([a, mine], i) => {
-        if (mine.length > 1) add(a, a, sum(mine) - Math.max(...mine));
-        for (const [b, theirs] of held.slice(i + 1)) add(a, b, Math.min(sum(mine), sum(theirs)));
+      const held = new Map();
+      // Looking for copied folders takes each two functions, so not in a group of hundreds.
+      const how = by === 'folders' && g.functions.length > 150 ? (a, b) => [placeOf(a, by), placeOf(b, by)] : (a, b) => places2(a, b, by);
+      g.functions.forEach((f, i) => {
+        for (const o of g.functions.slice(i + 1)) {
+          const at = how(f.file, o.file);
+          const c = cell(at);
+          if (!held.has(c)) held.set(c, [new Set(), new Set()]);
+          const [mine, theirs] = held.get(c);
+          (at[0] === c.a ? mine : theirs).add(f);
+          (at[1] === c.b ? theirs : mine).add(o);
+        }
       });
+      for (const [c, [mine, theirs]] of held) {
+        const all = [...new Set([...mine, ...theirs])];
+        c.lines += c.a === c.b ? sum(all) - Math.max(...all.map((f) => sum([f]))) : Math.min(sum([...mine]), sum([...theirs]));
+        c.groups.push(g);
+      }
     }
-    for (const m of missed) cell(placeOf(m.changed.file, by), placeOf(m.missed.file, by)).missed++;
+    for (const m of missed) cell(places2(m.changed.file, m.missed.file, by)).missed++;
+    return [...cells.values()];
+  }
 
-    const weight = new Map();
-    // A place with a missed copy always shows.
-    for (const c of cells.values()) for (const p of new Set([c.a, c.b])) weight.set(p, (weight.get(p) ?? 0) + c.lines + c.missed * 1e6);
-    const names = [...weight].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0])).slice(0, limit).map(([p]) => p).sort((x, y) => x.localeCompare(y));
-    const shown = [...cells.values()].filter((c) => names.includes(c.a) && names.includes(c.b));
-    return { names, cells: shown, most: Math.max(1, ...shown.map((c) => c.lines)), total: weight.size };
+  /** The places that repeat most, those that belong together next to each other, and what each two have in common. */
+  exports.buildGrid = function buildGrid(groups, missed, by, limit = 24) {
+    const cells = cellsOf(groups, missed, by);
+    const nodes = new Map();
+    const node = (name) => {
+      if (!nodes.has(name)) nodes.set(name, { name, weight: 0, lines: 0, missed: 0, found: new Map(), with: new Set() });
+      return nodes.get(name);
+    };
+    const tongue = (n, f) => {
+      if (f.file !== n.name && !f.file.startsWith(`${n.name}/`) && n.name !== '(top folder)') return;
+      const language = exports.languageOf(f.file);
+      n.found.set(language, (n.found.get(language) ?? 0) + 1);
+    };
+    for (const c of cells) {
+      for (const n of new Set([node(c.a), node(c.b)])) {
+        n.lines += c.lines;
+        n.missed += c.missed;
+        n.weight += c.lines + c.missed * 1e6; // A place with a missed copy always shows.
+        for (const g of c.groups) for (const f of g.functions) tongue(n, f);
+      }
+      node(c.a).with.add(c.b);
+      node(c.b).with.add(c.a);
+    }
+    // A place with only a missed copy is in no group.
+    for (const m of missed) for (const [i, name] of places2(m.changed.file, m.missed.file, by).entries()) tongue(nodes.get(name), [m.changed, m.missed][i]);
+    const kept = new Set([...nodes.values()].sort((x, y) => y.weight - x.weight || x.name.localeCompare(y.name)).slice(0, limit).map((n) => n.name));
+    const families = [];
+    const seen = new Set();
+    for (const name of [...kept].sort((x, y) => x.localeCompare(y))) {
+      if (seen.has(name)) continue;
+      const family = [];
+      const next = [name];
+      seen.add(name);
+      while (next.length) {
+        const one = next.pop();
+        family.push(one);
+        for (const other of nodes.get(one).with) if (kept.has(other) && !seen.has(other)) { seen.add(other); next.push(other); }
+      }
+      families.push(family.sort((x, y) => x.localeCompare(y)));
+    }
+    const heavy = (family) => Math.max(...family.map((n) => nodes.get(n).weight));
+    const names = families.sort((x, y) => heavy(y) - heavy(x)).flat();
+    const shown = cells.filter((c) => kept.has(c.a) && kept.has(c.b));
+    return {
+      names, cells: shown, most: Math.max(1, ...shown.map((c) => c.lines)), total: nodes.size,
+      nodes: names.map((n) => nodes.get(n)).map(({ name, lines, missed: old, found }) => ({ name, lines, missed: old, language: [...found].sort((x, y) => y[1] - x[1])[0]?.[0], languages: [...found.keys()].filter(Boolean) })),
+    };
   };
 
   /** The groups behind one cell of the grid. */
-  exports.between = (groups, { a, b, by }) => groups.filter((g) => {
-    const held = g.functions.map((f) => placeOf(f.file, by));
-    return a === b ? held.filter((p) => p === a).length > 1 : held.includes(a) && held.includes(b);
-  });
+  exports.between = (groups, { a, b, by }) => cellsOf(groups, [], by).find((c) => c.a === a && c.b === b)?.groups ?? [];
+
+  /** Names as short as they can be while no two are the same: the end of each path. */
+  exports.short = function short(names) {
+    const parts = names.map((n) => n.split('/'));
+    const long = parts.map(() => 1);
+    const said = () => parts.map((p, i) => p.slice(-long[i]).join('/'));
+    for (;;) {
+      const now = said();
+      const twice = now.map((n, i) => now.indexOf(n) !== now.lastIndexOf(n) && long[i] < parts[i].length);
+      if (!twice.includes(true)) return now;
+      twice.forEach((more, i) => more && long[i]++);
+    }
+  };
 
   /** The numbers at the top of the view. Null until the check behind a number has run. */
   exports.numbers = function numbers({ copies, missed, sites }) {
@@ -110,10 +189,10 @@
     return top.length > 1 ? top : [];
   };
 
-  /** Whether a function is in the chosen place and has the text in its path or name. */
-  const fits = ({ place = '', text = '' }) => {
+  /** Whether a function is in the chosen place and language, and has the text in its path or name. */
+  const fits = ({ place = '', text = '', languages = [] }) => {
     const wanted = text.trim().toLowerCase();
-    return (f, name) => (!place || f.file.startsWith(`${place}/`)) && (!wanted || `${f.file} ${name}`.toLowerCase().includes(wanted));
+    return (f, name) => (!place || f.file.startsWith(`${place}/`)) && (!languages.length || languages.includes(exports.languageOf(f.file))) && (!wanted || `${f.file} ${name}`.toLowerCase().includes(wanted));
   };
 
   /** Keeps what has something to do with the chosen place and text. A family of copies stays whole. */
@@ -128,6 +207,40 @@
 
   /** How alike the copies of a group are, in words. "The same" allows for other function names, layout, comments, text in quotes and numbers. */
   exports.alike = (g) => (g.alike === undefined ? 'nearly the same code' : g.alike >= 1 ? 'the same code' : `at least ${Math.round(g.alike * 100)}% alike`);
+
+  /**
+   * What tells paths apart: each as [before, part, after], where only the part is not the same in all of them.
+   * The part is never empty unless all paths are the same.
+   */
+  exports.apart = function apart(files) {
+    const paths = files.map((f) => f.split('/'));
+    if (paths.every((p) => p.join('/') === files[0])) return files.map((f) => [f, '', '']);
+    const least = Math.min(...paths.map((p) => p.length));
+    const same = (at) => paths.every((p) => p.at(at) === paths[0].at(at));
+    let head = 0;
+    while (head < least - 1 && same(head)) head++;
+    let tail = 0;
+    while (tail < least - head - 1 && same(-1 - tail)) tail++;
+    return paths.map((p) => {
+      const end = p.length - tail;
+      return [p.slice(0, head).map((s) => `${s}/`).join(''), p.slice(head, end).join('/'), p.slice(end).map((s) => `/${s}`).join('')];
+    });
+  };
+
+  /** Where the copies of a group are, in a few words: "in portal and portal-us". */
+  exports.spread = function spread(functions) {
+    const files = [...new Set(functions.map((f) => f.file))];
+    if (files.length === 1) return 'in one file';
+    if (files.length > 3) return `in ${files.length} files`;
+    const parts = exports.apart(files).map(([, part]) => part);
+    return `in ${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
+  };
+
+  /** The title above two copies side by side. */
+  exports.versus = function versus(a, b) {
+    const [x, y] = a.file === b.file ? [`line ${a.line}`, `line ${b.line}`] : exports.apart([a.file, b.file]).map(([, part]) => part);
+    return a.name === b.name ? `${a.name}: ${x} ↔ ${y}` : `${a.name} (${x}) ↔ ${b.name} (${y})`;
+  };
 
   /** Every finding once, by kind: where it is, and the functions behind it. Only the places that fit the filter count as its places. */
   exports.list = function list(state, where = {}) {
@@ -169,6 +282,37 @@
       return { name: node.name, path: node.path, count: node.all.size, children, own };
     };
     return finish(top);
+  };
+
+  const STEPS = {
+    copies: [['files', 'Your files'], ['read', 'Read functions'], ['compare', 'Compare them'], ['history', 'Read git history'], ['result', 'Result']],
+    hang: [['files', 'C# solutions'], ['load', 'Load'], ['compile', 'Compile'], ['judge', 'Judge methods'], ['result', 'Result']],
+  };
+  /**
+   * The steps of a check, for the picture of what is going on: each done, running, waiting, or off when there is nothing to check.
+   * A step runs when the one before it is done, which the imara program tells as it goes.
+   */
+  exports.steps = function steps(state, check) {
+    const { state: how, what, at, of } = state.status[check];
+    const { done = [], now } = state.steps?.[check] ?? {};
+    const all = STEPS[check];
+    const running = how === 'running';
+    const active = check === 'hang' && !at ? 0 : Math.max(1, all.findIndex(([id], i) => i > 0 && !done.includes(id)));
+    const n = exports.numbers(state);
+    const files = state.projects.reduce((all, p) => all + (p.files ?? 0), 0);
+    const functions = state.projects.reduce((all, p) => all + (p.functions ?? 0), 0);
+    const solutions = state.targets.length;
+    const say = check === 'copies' ? {
+      files: files ? `${count(files, 'file')} in ${count(state.projects.length, 'project')}` : count(state.projects.length, 'project'),
+      read: functions ? count(functions, 'function') : '', compare: n.repeated === null ? '' : count(n.repeated, 'group of copies', 'groups of copies'),
+      history: n.missed === null ? '' : n.missed ? 'and your changes' : 'nothing missed', result: n.missed === null ? '' : `${count(n.missed, 'missed copy', 'missed copies')}`,
+    } : { files: solutions ? count(solutions, 'solution') : '', load: '', compile: '', judge: n.unsafe === null ? '' : count(n.unsafe + n.safe + n.notJudged, 'method'), result: n.unsafe === null ? '' : `${n.unsafe.toLocaleString()} can hang` };
+    return all.map(([id, title], i) => {
+      if (how === 'none' || how === 'off') return { id, title, state: 'off', text: i ? '' : how === 'off' ? 'turned off' : 'none found' };
+      if (!running) return { id, title, state: how === 'done' ? 'done' : 'waiting', text: say[id] };
+      const text = i === 0 && check === 'hang' && at ? `${at} of ${of}: ${what}` : i === active ? (now ? `${now.done.toLocaleString()} of ${now.of.toLocaleString()} files` : 'working…') : i < active ? say[id] : '';
+      return { id, title, state: i < active ? 'done' : i === active ? 'running' : 'waiting', text };
+    });
   };
 
   /** What was read and what was not, so that a missing project is never taken for a clean one. */

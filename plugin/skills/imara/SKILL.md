@@ -5,7 +5,7 @@ description: Checks code with the imara program. Use it after changing a functio
 
 # Imara
 
-`imara` finds functions that exist more than once, changes that reached only one of the copies, and C# methods that can wait forever.
+`imara` finds functions that exist more than once, changes that reached only one of the copies, and methods that can wait forever. The first two work in C#, TypeScript, JavaScript and Python; the last only in C#.
 
 ## Find the program
 
@@ -27,6 +27,8 @@ For each copy listed as "not here", read both functions, then:
 - The copies differ on purpose: leave it, and say so in a few words.
 
 Run it again after a fix. It does not report edits that change only a number or a text, and it sees a new file only after `git add`. For those, look at the copies yourself with the list below.
+
+If the copy is in a folder that was copied whole, such as `portal` and `portal-us`, ask once whether changes should go to both, and keep to the answer.
 
 ## Which functions exist more than once?
 
@@ -80,6 +82,7 @@ Start with the lines marked WARN, then `causes=` on the other lines. A cause can
 | `not-found` | On `git did not run`: git is not installed or not on the `PATH`. Elsewhere, a file has gone since the scan: scan again. |
 | `no-access` | A file or program may not be opened. Look at its permissions and at antivirus software. |
 | `out-of-memory` | Compare `memoryMb` with `memoryGb` on the first line. Check a smaller solution with `imara.solution`. |
+| `no-network` | On `update failed`: GitHub did not answer. Try later, or run the install line from the README. |
 | `other` | The report cannot say more. Run the same check in a terminal, where the full message shows. |
 
 For a slow scan, compare the times on its line, in milliseconds:

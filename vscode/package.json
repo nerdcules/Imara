@@ -1,8 +1,8 @@
 {
   "name": "imara",
   "displayName": "Imara",
-  "description": "A live picture of repeated code, changes that missed a copy, and C# methods that can hang.",
-  "version": "0.1.2",
+  "description": "A live picture of repeated code and changes that missed a copy, in C#, TypeScript, JavaScript and Python, and of C# methods that can hang.",
+  "version": "0.1.3",
   "publisher": "nerdcules",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -10,7 +10,7 @@
   "repository": { "type": "git", "url": "https://github.com/nerdcules/Imara.git", "directory": "vscode" },
   "engines": { "vscode": "^1.95.0" },
   "categories": ["Linters", "Visualization"],
-  "keywords": ["duplicate code", "copies", "hang", "csharp", "typescript"],
+  "keywords": ["duplicate code", "copies", "hang", "csharp", "typescript", "javascript", "python"],
   "main": "./src/extension.js",
   "activationEvents": ["onStartupFinished"],
   "capabilities": {
@@ -22,7 +22,8 @@
       { "command": "imara.openLive", "title": "Open Live View", "category": "Imara", "icon": "$(open-preview)" },
       { "command": "imara.scan", "title": "Scan Now", "category": "Imara", "icon": "$(refresh)" },
       { "command": "imara.showLog", "title": "Show Diagnostic Log", "category": "Imara" },
-      { "command": "imara.report", "title": "Create Diagnostic Report", "category": "Imara" }
+      { "command": "imara.report", "title": "Create Diagnostic Report", "category": "Imara" },
+      { "command": "imara.update", "title": "Check for Updates", "category": "Imara" }
     ],
     "viewsContainers": { "activitybar": [{ "id": "imara", "title": "Imara", "icon": "media/bar.svg" }] },
     "views": { "imara": [
@@ -35,7 +36,8 @@
         { "command": "imara.openLive", "when": "view == imara.findings", "group": "navigation@1" },
         { "command": "imara.scan", "when": "view == imara.findings", "group": "navigation@2" },
         { "command": "imara.showLog", "when": "view == imara.findings", "group": "1_log@1" },
-        { "command": "imara.report", "when": "view == imara.findings", "group": "1_log@2" }
+        { "command": "imara.report", "when": "view == imara.findings", "group": "1_log@2" },
+        { "command": "imara.update", "when": "view == imara.findings", "group": "2_update@1" }
       ]
     },
     "configuration": {
@@ -45,7 +47,8 @@
         "imara.hangChecks": { "type": "string", "enum": ["onSave", "manual", "off"], "default": "onSave", "order": 2, "description": "When to look for C# methods that can hang. This loads the whole solution, so it is slower than looking for copies." },
         "imara.solution": { "type": "string", "default": "", "scope": "resource", "order": 3, "description": "The .sln, .slnx or .csproj to check, relative to the folder. When empty, Imara checks every solution it finds, and the projects that are in none." },
         "imara.codeLens": { "type": "boolean", "default": true, "order": 4, "description": "Show above a function how many copies it has." },
-        "imara.path": { "type": "string", "default": "", "scope": "machine", "order": 5, "description": "Full path of the imara program (or imara.dll) to use instead of the one inside this extension." }
+        "imara.path": { "type": "string", "default": "", "scope": "machine", "order": 5, "description": "Full path of the imara program (or imara.dll) to use instead of the one inside this extension." },
+        "imara.checkForUpdates": { "type": "boolean", "default": false, "scope": "application", "order": 6, "description": "Ask GitHub once a day whether there is a newer Imara. Nothing from your code is sent; GitHub sees your address, as with any visit. The command Imara: Check for Updates always works." }
       }
     }
   },

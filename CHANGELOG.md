@@ -1,5 +1,20 @@
 # Changes
 
+## 0.1.3
+
+- **Imara: Check for Updates** finds, checks and installs a newer version. It can also look by itself once a day, if you turn that on.
+- The live view shows what Imara is doing, step by step, with the number of files read and the solution being checked.
+- A map of the folders, files or projects that repeat each other, with the longest pairs in a list beside it. A folder that was copied whole is one pair.
+- The languages that were read, C#, TypeScript, JavaScript and Python, are shown and can be filtered. It says which check covers which language.
+- Names and paths are never cut off, and the page has no empty half. Point at anything for an explanation.
+- The Claude Code skill has a page that explains how it works, with a diagram and scenarios.
+- `imara copies` says how many functions it read in each language.
+- Copies say where they are: "the same code in portal and portal-us". What differs between their paths is in bold, and the title above two copies side by side names it too.
+- The advice says when files have the same path in two folders, so that one folder may be a copy of the other.
+- Fixed: the advice for copies in two projects of one repository was to share a class, which the other project could not use. It now looks for the project file that each copy belongs to.
+
+To update, run the install line again, then reload VS Code. From this version on, **Imara: Check for Updates** does it. [How to install](https://github.com/nerdcules/Imara#install)
+
 ## 0.1.2
 
 - The findings in the side bar are sorted by folder, file or project. Filter them by text, kind or project.

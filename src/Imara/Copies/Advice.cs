@@ -26,7 +26,8 @@ internal static class Advice
             parts.Add("They are not identical. Read what differs first: one may lack a repair that another has.");
         }
 
-        parts.Add(Where(functions));
+        var twins = Twins(functions);
+        parts.Add(twins is null ? Where(functions) : $"{twins} If they are meant to stay separate, make every repair in each of them. If not: {Where(functions)}");
         if (isSame && Values(functions) is { Count: > 0 } values)
         {
             parts.Add(values.Count > MostValues
@@ -41,10 +42,38 @@ internal static class Advice
         return string.Join(' ', parts);
     }
 
+    /// <summary>When a whole folder was copied, each function in it is a finding. This says what lies behind them.</summary>
+    private static string? Twins(IReadOnlyList<Function> functions)
+    {
+        var paths = functions.Select(f => f.File.Path.Split('/')).ToList();
+        if (functions.Select(f => (f.File.Repository, f.File.Path)).Distinct().Count() < functions.Count)
+        {
+            return null;
+        }
+
+        var shortest = paths.Min(p => p.Length);
+        var tail = Enumerable.Range(1, shortest).TakeWhile(i => paths.All(p => p[^i] == paths[0][^i])).Count();
+        if (tail < 2)
+        {
+            return null; // Many folders have an index.ts.
+        }
+
+        const string Begin = "These files have the same path in ";
+        var head = Enumerable.Range(0, shortest - tail).TakeWhile(i => paths.All(p => p[i] == paths[0][i])).Count();
+        var folders = paths.Select(p => string.Join('/', p[head..^tail])).ToList();
+        return folders.Contains("") || folders.Distinct().Count() < folders.Count
+            ? functions.Select(f => f.File.Repository).Distinct().Count() == functions.Count ? Begin + "each repository, so one may be a copy of the other." : null
+            : $"{Begin}{string.Join(", ", folders.SkipLast(1))} and {folders[^1]}, so one folder may be a copy of the other.";
+    }
+
+    /// <summary>A file with no project file above it is not taken to be in another project.</summary>
+    private static bool AreApart(SourceFile a, SourceFile b) =>
+        a.Repository != b.Repository || (a.Project is not null && b.Project is not null && a.Project != b.Project);
+
     private static string Where(IReadOnlyList<Function> functions)
     {
         var first = functions[0];
-        var isSeveral = functions.Any(f => f.File.Repository != first.File.Repository);
+        var isSeveral = functions.Any(f => functions.Any(o => AreApart(f.File, o.File)));
         var extension = Path.GetExtension(first.File.Path).ToLowerInvariant();
         if (functions.All(f => f.File == first.File))
         {

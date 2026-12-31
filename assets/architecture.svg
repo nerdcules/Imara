@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 530" role="img" aria-labelledby="title desc">
   <title id="title">How Imara works</title>
-  <desc id="desc">imara copies reads functions and the git history, finds copies, and finds changes that missed one. imara check loads a C# solution, judges each method that runs a program or downloads, and follows its callers. Both give text or JSON to the terminal, CI, AI agents and the VS Code extension.</desc>
+  <desc id="desc">imara copies reads functions in C#, TypeScript, JavaScript and Python and the git history, finds copies, and finds changes that missed one. imara check loads a C# solution, judges each method that runs a program or downloads, and follows its callers. Both give text or JSON to the terminal, CI, AI agents and the VS Code extension.</desc>
   <style>
     text { font-family: "Segoe UI", system-ui, -apple-system, Helvetica, Arial, sans-serif; fill: #1b1314; }
     .h { font-size: 15px; font-weight: 600; fill: #5e5152; }
@@ -19,7 +19,7 @@
   <text class="h" x="800" y="36">Who reads it</text>
   <rect class="lane" x="272" y="52" width="476" height="216" rx="8"/>
   <text class="c" x="290" y="79">imara copies</text>
-  <text class="s" x="730" y="79" text-anchor="end">TypeScript, JavaScript, C#, Python</text>
+  <text class="s" x="730" y="79" text-anchor="end">C#, TypeScript, JavaScript, Python</text>
   <rect class="lane" x="272" y="288" width="476" height="216" rx="8"/>
   <text class="c" x="290" y="315">imara check</text>
   <text class="s" x="730" y="315" text-anchor="end">C# only</text>
@@ -37,7 +37,7 @@
   <text class="s" x="38" y="466.5">your own methods, optional</text>
   <rect class="box" x="290" y="94" width="206" height="64" rx="6"/>
   <text class="t" x="304" y="122.5">Read functions</text>
-  <text class="s" x="304" y="140.5">Tree-sitter</text>
+  <text class="s" x="304" y="140.5">a parser for each language</text>
   <rect class="box" x="290" y="184" width="206" height="64" rx="6"/>
   <text class="t" x="304" y="212.5">Read changes</text>
   <text class="s" x="304" y="230.5">git, with a time limit</text>

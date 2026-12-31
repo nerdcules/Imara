@@ -4,6 +4,7 @@ const vscode = require('vscode');
 const { Live } = require('./live');
 const { Panel, Findings, readExcerpt } = require('./pages');
 const { Diagnostics } = require('./diagnostics');
+const { Updates } = require('./update');
 const read = require('./read');
 const { numbers } = require('../media/map');
 
@@ -95,6 +96,7 @@ function activate(context) {
     live.active = live.show(editor.document.uri.fsPath);
     panel.send('active');
   };
+  const updates = new Updates(vscode, context, live, log);
   const start = async () => {
     if (live.folders.length) item.show();
     else item.hide();
@@ -121,6 +123,7 @@ function activate(context) {
     vscode.window.registerWebviewViewProvider('imara.findings', findings),
     vscode.commands.registerCommand('imara.showLog', () => channel.show()),
     vscode.commands.registerCommand('imara.report', () => showReport(log)),
+    vscode.commands.registerCommand('imara.update', () => updates.asked()),
     vscode.commands.registerCommand('imara.scan', withFolder(() => live.scan(true))),
     vscode.window.onDidChangeActiveTextEditor(follow),
     vscode.workspace.registerTextDocumentContentProvider('imara-function', { provideTextDocumentContent: readExcerpt }),
@@ -134,7 +137,8 @@ function activate(context) {
   );
   showStatus(live, item);
   start();
-  return { live, panel, findings, list, log };
+  updates.daily();
+  return { live, panel, findings, list, log, updates };
 }
 
 module.exports = { activate };

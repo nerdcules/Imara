@@ -2,28 +2,34 @@
 
 A live picture of three things in all the projects of your window:
 
-- **Repeated code.** A grid shows which files, folders or projects repeat each other: the stronger a square's colour, the more lines. Choose a square to list the copies, and **Compare** to see two side by side. **Functions** draws an arch between copies instead: the thicker it is, the more commits had to edit more than one of them.
+| | C# | TypeScript | JavaScript | Python |
+|---|:-:|:-:|:-:|:-:|
+| Repeated code | ✓ | ✓ | ✓ | ✓ |
+| Changes that missed a copy | ✓ | ✓ | ✓ | ✓ |
+| Methods that can hang | ✓ | – | – | – |
+
+- **Repeated code.** A map joins the folders, files or projects that repeat each other: the thicker a line, the more code. The list beside it has the same pairs, most lines first. Choose one to list the copies, and **Compare** to see two side by side. **Grid** shows every place against every other, and **Functions** joins each function to its copies.
 - **Changes that missed a copy.** You repair one copy and save. Each copy that still has the old code is marked with a dashed line, and gets a warning in the editor.
 - **C# methods that can hang**, because they run a program or download something with no working time limit.
 
-![The live view of a made-up shop with three projects: a grid of files shows which ones repeat each other, two dashed squares mark copies with the old code, and a list names C# methods that can hang](media/screenshot.png)
+![The live view of a made-up shop with TypeScript, C# and Python: the steps of both checks at the top, three missed copies, and a map of the folders that repeat each other with the longest pairs in a list](media/screenshot.png)
 
 *The project is made up; the results are Imara's own.*
 
-Run **Imara: Open Live View**, or click *Imara* in the status bar. The view updates when you save, and also when an AI agent or git changes files on disk. Above a function, a line says how many copies it has; click it to see them.
+Run **Imara: Open Live View**, or click *Imara* in the status bar. The two lines of steps at the top show what Imara is doing: which step runs, how many files it has read, and which solution it is checking. Point at anything to see what it means. If your system is set to reduce motion, nothing moves. The view updates when you save, and also when an AI agent or git changes files on disk. Above a function, a line says how many copies it has; click it to see them.
 
 The Imara icon in the bar at the side opens the same findings as a list. Its number counts missed copies and methods that can hang.
 
 ![The findings in the side bar: a filter box, a choice of kind and project, and under Missed copies, Can hang and Repeated code the findings by folder, each with a short explanation](media/findings.png)
 
-- **Filter** by file or function, by kind, and by project.
+- **Filter** by file or function, by kind, by language and by project.
 - **Group by** folder, file or project. Code with copies in two folders is listed under both, and counts once.
 - Click a missed copy or a method to open it. Open a group of copies to see where they are, compare them and read the advice.
 - **What was read**, below it, lists every project and solution, and what could not be read.
 
 Each group of copies comes with **advice**: where to put the one that stays, which values to make parameters, and when a C# method could be an extension method. It follows fixed rules from what the code shows, so treat it as a start, not a decision.
 
-Filter by project, file or function, or show only missed copies, repeated code or hangs. The line under the title lists every project and solution, and says which could not be read and why.
+Filter by language, project, file or function, or show only missed copies, repeated code or hangs. The line under the title lists every project and solution, and says which could not be read and why.
 
 **Are copies the same, or only the same in name?** Imara compares the code. Two functions that are both called `save` are not copies unless their code is. "The same code" means that only the functions' own names, layout, comments, text in quotes or numbers differ. Otherwise the view says how alike they are, from 90%.
 
@@ -47,6 +53,14 @@ Open a project, press `Ctrl+Shift+P` (`Cmd+Shift+P` on a Mac) and choose **Imara
 
 With a `.vsix` file from the [releases page](https://github.com/nerdcules/Imara/releases): press `Ctrl+Shift+P`, choose **Extensions: Install from VSIX...** and pick the file. More help: [Installing by hand](https://github.com/nerdcules/Imara#installing-by-hand).
 
+## Update
+
+Press `Ctrl+Shift+P` and choose **Imara: Check for Updates**. It is also in the "..." menu of the Findings list. Imara asks GitHub for the newest release, and installs it if you say so, after checking that the file is the one that was released. Set `imara.checkForUpdates` to be told by itself, once a day at most.
+
+The `imara` program that a terminal and the Claude Code skill use is a separate copy. After an update, Imara offers to write its install line in a terminal for you to run.
+
+Versions before 0.1.3 do not have this command: run the install line above once more.
+
 ## Settings
 
 | Setting | Meaning |
@@ -55,6 +69,7 @@ With a `.vsix` file from the [releases page](https://github.com/nerdcules/Imara/
 | `imara.hangChecks` | `onSave` (default), `manual` or `off`. This check loads the whole solution, so it is the slower one. |
 | `imara.solution` | The solution to check, for each folder. When empty, Imara checks every solution it finds, and the projects that are in none. |
 | `imara.codeLens` | The line above functions that have copies. |
+| `imara.checkForUpdates` | Look for a newer version once a day. Off by default. |
 | `imara.path` | Another `imara` program to use instead of the one inside the extension. |
 
 ## Limits
@@ -71,7 +86,7 @@ With a `.vsix` file from the [releases page](https://github.com/nerdcules/Imara/
 
 How often Imara is right is in the [main README](https://github.com/nerdcules/Imara#limits).
 
-Nothing leaves your computer.
+Nothing from your code leaves your computer. Imara goes online only to look for an update and download it, when you ask for that or turn on `imara.checkForUpdates`. GitHub then sees your address, as with any visit.
 
 ## When something is slow or wrong
 

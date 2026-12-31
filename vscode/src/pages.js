@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vscode = require('vscode');
 const { explain } = require('./diagnostics');
+const { versus } = require('../media/map');
 
 /** What both pages do: load, get results, and open what someone clicks. */
 class Page {
@@ -29,11 +30,11 @@ class Page {
     webview.onDidReceiveMessage((m) => this.heard(m));
   }
 
-  /** @param {'state' | 'touched' | 'active'} what */
+  /** @param {'state' | 'progress' | 'touched' | 'active'} what */
   send(what) {
     if (!this.webview) return;
-    const { touchedFile, active } = this.live;
-    this.webview.postMessage(what === 'state' ? this.live.view() : { type: what, file: what === 'touched' ? touchedFile : active });
+    const { touchedFile, active, steps } = this.live;
+    this.webview.postMessage(what === 'state' ? this.live.view() : what === 'progress' ? { type: what, steps } : { type: what, file: what === 'touched' ? touchedFile : active });
   }
 
   async heard(message) {
@@ -44,6 +45,7 @@ class Page {
     if (message.type === 'error') this.diagnostics.warn('page failed', { page: this.name, type: message.name, at: message.at });
     if (message.type === 'drawn') this.diagnostics.info('page drawn', { page: this.name, ms: Number(message.ms) });
     if (message.type === 'scan') this.live.scan(true);
+    if (message.type === 'update') vscode.commands.executeCommand('imara.update');
     try {
       if (message.type === 'open') {
         const file = this.live.locate(String(message.file));
@@ -52,8 +54,8 @@ class Page {
         await vscode.window.showTextDocument(vscode.Uri.file(file), { viewColumn: this.beside, selection: new vscode.Range(at, at) });
       }
       if (message.type === 'compare') {
-        const [a, b] = [message.a, message.b].map((f) => ({ name: String(f.name), uri: this.excerpt(f) }));
-        if (a.uri && b.uri) await vscode.commands.executeCommand('vscode.diff', a.uri, b.uri, `${a.name} ↔ ${b.name}`, { viewColumn: this.beside, preview: true });
+        const [a, b] = [message.a, message.b].map((f) => ({ name: String(f.name), file: String(f.file), line: Number(f.line), uri: this.excerpt(f) }));
+        if (a.uri && b.uri) await vscode.commands.executeCommand('vscode.diff', a.uri, b.uri, versus(a, b), { viewColumn: this.beside, preview: true });
       }
     } catch (error) {
       this.diagnostics.warn('could not open', { action: message.type, ...explain(error) });

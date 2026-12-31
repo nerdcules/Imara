@@ -14,10 +14,10 @@ const WORDS = new Set([
   'win32', 'linux', 'darwin', 'x64', 'arm64', 'arm', 'ia32',
   // causes, see CAUSES
   'timeout', 'needs-dotnet-10', 'no-imara-program', 'wrong-setting', 'not-in-git', 'owned-by-another-account', 'no-commit', 'no-code', 'nothing-loaded', 'no-access', 'not-found', 'out-of-memory',
-  'net-framework-pack-missing', 'packages-missing', 'not-restored', 'import-missing', 'sdk-missing', 'architecture-mismatch', 'other',
+  'no-network', 'net-framework-pack-missing', 'packages-missing', 'not-restored', 'import-missing', 'sdk-missing', 'architecture-mismatch', 'other',
 ]);
 /** Shapes that hold nothing of a project: versions, Imara's own C# methods, its own script files, and built-in kinds of errors. */
-const SHAPES = [/^v?\d+(\.\d+){1,3}(-[a-z]+(\.\d+)?)?$/, /^(System|Microsoft|Imara)(\.[A-Za-z]+)*\.[A-Za-z]+Exception$/, /^(diagnostics|extension|list|live|map|model|page|pages|run)\.js:\d+(:\d+)?$/, /^(Type|Range|Reference|Syntax|Eval|URI|Aggregate)?Error$/];
+const SHAPES = [/^v?\d+(\.\d+){1,3}(-[a-z]+(\.\d+)?)?$/, /^(System|Microsoft|Imara)(\.[A-Za-z]+)*\.[A-Za-z]+Exception$/, /^(diagnostics|extension|list|live|map|model|page|pages|run|update)\.js:\d+(:\d+)?$/, /^(Type|Range|Reference|Syntax|Eval|URI|Aggregate)?Error$/];
 
 /** The known reasons, by what the messages of git, .NET and Imara say. */
 const CAUSES = [
@@ -39,6 +39,7 @@ const CAUSES = [
   [/OutOfMemoryException/, 'out-of-memory'],
   [/EACCES|EPERM|UnauthorizedAccessException/, 'no-access'],
   [/ENOENT/, 'not-found'],
+  [/^fetch failed|^GitHub answered|aborted due to timeout/, 'no-network'],
 ];
 
 /** The causes that a text names, without the text. */

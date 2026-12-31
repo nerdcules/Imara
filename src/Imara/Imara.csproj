@@ -15,6 +15,17 @@
     <Content Include="methods.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
+    <Content Include="../../LICENSE;../../THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="Never" CopyToPublishDirectory="PreserveNewest" Link="%(Filename)%(Extension)" />
+  </ItemGroup>
+  <!-- The parser package brings 27 languages. Publish the ones SourceFile reads: smaller, and each parser has its own licence. -->
+  <Target Name="LeaveOutOtherParsers" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <_Parser Include="@(ResolvedFileToPublish)" Condition="$([System.String]::Copy('%(Filename)').Contains('tree-sitter-'))" />
+      <_Parser Remove="@(_Parser)" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(Filename)', '^(lib)?tree-sitter-(c-sharp|python|tsx|typescript)$'))" />
+      <ResolvedFileToPublish Remove="@(_Parser)" />
+    </ItemGroup>
+  </Target>
+  <ItemGroup>
     <InternalsVisibleTo Include="Imara.Tests" />
   </ItemGroup>
 </Project>

@@ -87,7 +87,8 @@ function makeShop(folder) {
 function imaraPath() {
   const name = process.platform === 'win32' ? 'imara.exe' : 'imara';
   const built = ['Debug', 'Release'].map((c) => path.join(__dirname, '..', '..', 'src', 'Imara', 'bin', c, 'net10.0', name));
-  const found = [process.env.IMARA, ...built].filter((f) => f && fs.existsSync(f)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
+  if (process.env.IMARA) return path.resolve(process.env.IMARA);
+  const found = built.filter((f) => fs.existsSync(f)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
   if (!found) throw new Error('Build Imara first: dotnet build Imara.slnx');
   return found;
 }

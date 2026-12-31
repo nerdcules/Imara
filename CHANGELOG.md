@@ -1,0 +1,38 @@
+# Changes
+
+## 0.1.0
+
+The first release. Imara is young, so this is a pre-release.
+
+**What it does**
+
+- `imara copies` finds functions that exist more than once, and changes that reached only one of the copies. It reads C#, TypeScript, JavaScript and Python.
+- `imara check` finds C# methods that run a program or download something in a way that can hang. C# only.
+- The VS Code extension draws both as you work.
+
+**Which file**
+
+| System | Program | VS Code extension |
+|---|---|---|
+| Windows, x64 | `imara-win-x64.zip` | `imara-vscode-win-x64.vsix` |
+| Windows, ARM | `imara-win-arm64.zip` | `imara-vscode-win-arm64.vsix` |
+| Linux, x64 | `imara-linux-x64.tar.gz` | `imara-vscode-linux-x64.vsix` |
+| Linux, ARM | `imara-linux-arm64.tar.gz` | `imara-vscode-linux-arm64.vsix` |
+| Mac with an Apple chip | `imara-macos-arm64.tar.gz` | `imara-vscode-macos-arm64.vsix` |
+
+The extension has the program inside, so you need only one of the two. Both need git and the .NET 10 runtime; `imara check` needs the .NET 10 SDK. [How to install](https://github.com/nerdcules/Imara#install)
+
+**How often it is right**
+
+Measured on open-source projects it had not seen:
+
+- Programs that can hang: 70 of 72 "safe" verdicts were right, and 39 of 40 "unsafe" ones in a random sample. The mistakes found are fixed. About one in three methods could not be judged.
+- Downloads that can hang: all 86 "unsafe" and all 13 "safe" verdicts were right. 109 others could not be judged.
+- Changes in the git history that missed a copy: of 11 reported, 3 were worth raising, 3 were arguable and 5 were wrong. Read both functions before you change anything.
+
+The AI agent that wrote the checks also read these results. Nobody else has reviewed them.
+
+**Good to know**
+
+- `imara check` loads your project with MSBuild, which can run code from it. Use it only on code you trust.
+- The files are not signed, so Windows or macOS may warn you. `SHA256SUMS` has their checksums.

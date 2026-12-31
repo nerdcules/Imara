@@ -1,0 +1,105 @@
+# A tag v<version> builds the program and the VS Code extension on five systems, tests each package where it was built,
+# and publishes them with checksums. Started by hand, it does everything except publish.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, code: linux-x64 }
+          - { os: ubuntu-24.04-arm, code: linux-arm64 }
+          - { os: windows-latest, code: win32-x64-archive }
+          - { os: windows-11-arm, code: win32-arm64-archive }
+          - { os: macos-latest, code: darwin-arm64 }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: The versions agree
+        run: |
+          version=$(node -p "require('./vscode/package.json').version")
+          grep -q "<Version>$version</Version>" Directory.Build.props
+          grep -q "^## $version" CHANGELOG.md
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then [[ "$GITHUB_REF_NAME" == "v$version" ]]; fi
+
+      - name: Test
+        run: |
+          dotnet build Imara.slnx -warnaserror --nologo
+          dotnet test --solution Imara.slnx --no-build
+
+      - name: Package
+        run: npm run package
+        working-directory: vscode
+
+      - name: Get VS Code
+        run: |
+          curl -fsSL --retry 3 "https://update.code.visualstudio.com/latest/${{ matrix.code }}/stable" -o "$RUNNER_TEMP/code.download"
+          mkdir "$RUNNER_TEMP/code" && cd "$RUNNER_TEMP/code"
+          case "$RUNNER_OS" in
+            Windows) /c/Windows/System32/tar.exe -xf ../code.download; code="$(cygpath -w "$PWD/Code.exe")" ;;
+            macOS) unzip -q ../code.download; code=$(find "$PWD"/*.app/Contents/MacOS -type f -perm -u+x | head -1) ;;
+            Linux) tar -xf ../code.download --strip-components=1; code="$PWD/code" ;;
+          esac
+          test -f "$code"
+          echo "CODE=$code" >> "$GITHUB_ENV"
+
+      - name: Test the packages
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then xvfb-run -a node scripts/test-packages.js "$CODE"; else node scripts/test-packages.js "$CODE"; fi
+        working-directory: vscode
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.code }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          awk -v v="${TAG#v}" '/^## /{on = ($2 == v); next} on' CHANGELOG.md > notes.md
+          test -s notes.md
+          cd dist && test "$(ls | wc -l)" = 10 && sha256sum * > SHA256SUMS && cat SHA256SUMS && cd ..
+          # Everything before 1.0 is a pre-release.
+          kind=()
+          if [[ "$TAG" == v0.* || "$TAG" == *-* ]]; then kind=(--prerelease); fi
+          gh release create "$TAG" dist/* --title "Imara $TAG" --notes-file notes.md --verify-tag "${kind[@]}"

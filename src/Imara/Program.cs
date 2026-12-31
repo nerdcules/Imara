@@ -18,12 +18,20 @@ const string Usage = """
 
     Lists the methods Imara knows that run programs or, for a solution, those it does not know yet, most used first.
 
+    imara --version
+
     check and methods also read imara.methods.json next to the solution, and --methods=<file>. See the README.
     """;
 
 if (args is ["-h" or "--help"])
 {
     Console.WriteLine(Usage);
+    return 0;
+}
+
+if (args is ["--version"])
+{
+    Console.WriteLine(typeof(Verdict).Assembly.GetName().Version!.ToString(3));
     return 0;
 }
 

@@ -36,6 +36,7 @@
   "scripts": {
     "test": "node --test \"test/*.test.js\"",
     "test:vscode": "node test/vscode/run.js",
-    "package": "node scripts/package.js"
+    "package": "node scripts/package.js",
+    "test:packages": "node scripts/test-packages.js"
   }
 }

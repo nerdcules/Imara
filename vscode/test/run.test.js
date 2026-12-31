@@ -49,6 +49,14 @@ test('asking during a run gives exactly one more run', async () => {
   await wait(30);
   assert.equal(runs, 2);
 });
+test('the real program finds the method that can hang', async (t) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'imara-shop-'));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5 }));
+  makeShop(folder);
+  const hang = await runImara(findImara(imaraPath(), ''), ['check', path.join(folder, 'Shop.slnx')], options(100));
+  assert.deepEqual(hang.notChecked, []);
+  assert.deepEqual(hang.sites.map((s) => [s.method, s.verdict]), [['Thumbnails.Resize', 'Unsafe']]);
+});
 test('the real program finds the copy that a change missed', async (t) => {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'imara-shop-'));
   t.after(() => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5 }));

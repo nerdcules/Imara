@@ -40,8 +40,9 @@ class Live {
 
   async start() {
     try {
-      const { code, stdout } = await run('git', ['-C', this.root, 'rev-parse', '--show-toplevel'], this.options(20));
-      this.gitRoot = code === 0 ? path.resolve(stdout.trim()) : null;
+      const { code, stdout } = await run('git', ['-C', this.root, 'rev-parse', '--show-cdup'], this.options(20));
+      // The way up, not the full path: git resolves links, and the files VS Code names would then seem to be elsewhere.
+      this.gitRoot = code === 0 ? path.resolve(this.root, stdout.trim()) : null;
     } catch {
       this.gitRoot = null;
     }

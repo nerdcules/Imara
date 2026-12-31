@@ -12,6 +12,8 @@ function findImara(setting, extensionFolder) {
   if (!fs.existsSync(file)) {
     throw new Error(setting ? `imara.path does not exist: ${setting}` : 'This build of the extension has no imara program inside. Set imara.path to one you built.');
   }
+  // Unpacking can lose the mark that makes a file a program.
+  if (!setting && process.platform !== 'win32') fs.chmodSync(file, 0o755);
   return file.toLowerCase().endsWith('.dll') ? { file: 'dotnet', args: [file] } : { file, args: [] };
 }
 

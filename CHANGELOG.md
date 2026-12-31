@@ -1,5 +1,16 @@
 # Changes
 
+## 0.1.2
+
+- The findings in the side bar are sorted by folder, file or project. Filter them by text, kind or project.
+- Each kind of finding says what it means, in the side bar and in the live view.
+- A second list in the side bar, "What was read", names every project and solution, and what could not be read.
+- A diagnostic log of times, sizes and problems, with a report you can read and share. It holds no code and no names from your projects, and is not sent anywhere.
+- `--json` also says how long each part took, and the most memory used.
+- Fixed: files in the top folder of a project had a cut-off name when the grid compared folders.
+
+To update, run the same install line again, then reload VS Code. [How to install](https://github.com/nerdcules/Imara#install)
+
 ## 0.1.1
 
 - The live view covers every project in the window, not only the first folder and one solution. It names each one it could not read.

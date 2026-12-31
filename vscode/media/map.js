@@ -1,6 +1,15 @@
 // What the live view shows and counts. Loaded by the page and by the extension, so it uses neither VS Code nor Node.
 'use strict';
 (function (exports) {
+  /** What Imara finds, most urgent first, and what each kind means. */
+  exports.KINDS = {
+    missed: { title: 'Missed copies', about: 'You changed a function, and a copy of it still has the old code. Check whether the copy needs the same change.' },
+    hangs: { title: 'Can hang', about: 'C# methods that run a program or download something, and can wait for it for ever.' },
+    copies: { title: 'Repeated code', about: 'Functions with the same or nearly the same code in more than one place. A repair in one is easily forgotten in the others.' },
+  };
+  exports.count = (n = 0, one, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+  const { count } = exports;
+
   const id = (f) => `${f.file}\0${f.name}\0${f.line}`;
 
   /** Rows (functions, under their files) and the arches that join copies. */
@@ -36,7 +45,7 @@
     return { rows: ordered, links, groups: Object.fromEntries(shown.map((g) => [g.index, g])), shown: shown.length, total: all.length };
   };
 
-  const place = (file, by) => (by === 'files' ? file : by === 'projects' ? file.slice(0, file.indexOf('/')) : file.slice(0, file.lastIndexOf('/')) || '(top folder)');
+  const placeOf = (file, by) => (by === 'files' ? file : by === 'projects' ? file.slice(0, file.indexOf('/')) : file.slice(0, Math.max(0, file.lastIndexOf('/'))) || '(top folder)');
   const lines = (functions) => functions.map((f) => f.lastLine - f.line + 1);
 
   /**
@@ -57,14 +66,14 @@
       c.groups++;
     };
     for (const g of groups) {
-      const held = Object.entries(Object.groupBy(g.functions, (f) => place(f.file, by))).map(([name, functions]) => [name, lines(functions)]);
+      const held = Object.entries(Object.groupBy(g.functions, (f) => placeOf(f.file, by))).map(([name, functions]) => [name, lines(functions)]);
       const sum = (l) => l.reduce((x, y) => x + y, 0);
       held.forEach(([a, mine], i) => {
         if (mine.length > 1) add(a, a, sum(mine) - Math.max(...mine));
         for (const [b, theirs] of held.slice(i + 1)) add(a, b, Math.min(sum(mine), sum(theirs)));
       });
     }
-    for (const m of missed) cell(place(m.changed.file, by), place(m.missed.file, by)).missed++;
+    for (const m of missed) cell(placeOf(m.changed.file, by), placeOf(m.missed.file, by)).missed++;
 
     const weight = new Map();
     // A place with a missed copy always shows.
@@ -76,7 +85,7 @@
 
   /** The groups behind one cell of the grid. */
   exports.between = (groups, { a, b, by }) => groups.filter((g) => {
-    const held = g.functions.map((f) => place(f.file, by));
+    const held = g.functions.map((f) => placeOf(f.file, by));
     return a === b ? held.filter((p) => p === a).length > 1 : held.includes(a) && held.includes(b);
   });
 
@@ -101,17 +110,80 @@
     return top.length > 1 ? top : [];
   };
 
-  /** Keeps what has something to do with the chosen place and text. A family of copies stays whole. */
-  exports.filter = function filter(state, { place = '', text = '', verdicts = [], jobs = [], together = false } = {}) {
+  /** Whether a function is in the chosen place and has the text in its path or name. */
+  const fits = ({ place = '', text = '' }) => {
     const wanted = text.trim().toLowerCase();
-    const fits = (f, name) => (!place || f.file.startsWith(`${place}/`)) && (!wanted || `${f.file} ${name}`.toLowerCase().includes(wanted));
+    return (f, name) => (!place || f.file.startsWith(`${place}/`)) && (!wanted || `${f.file} ${name}`.toLowerCase().includes(wanted));
+  };
+
+  /** Keeps what has something to do with the chosen place and text. A family of copies stays whole. */
+  exports.filter = function filter(state, { verdicts = [], jobs = [], together = false, ...where } = {}) {
+    const fit = fits(where);
     return {
-      copies: state.copies && state.copies.filter((g) => (!together || g.repeated > 0) && g.functions.some((f) => fits(f, f.name))),
-      missed: state.missed && state.missed.filter((m) => fits(m.changed, m.changed.name) || fits(m.missed, m.missed.name)),
-      sites: state.sites && state.sites.filter((s) => fits(s, s.method) && (!verdicts.length || verdicts.includes(s.verdict)) && (!jobs.length || jobs.includes(s.job))),
+      copies: state.copies && state.copies.filter((g) => (!together || g.repeated > 0) && g.functions.some((f) => fit(f, f.name))),
+      missed: state.missed && state.missed.filter((m) => fit(m.changed, m.changed.name) || fit(m.missed, m.missed.name)),
+      sites: state.sites && state.sites.filter((s) => fit(s, s.method) && (!verdicts.length || verdicts.includes(s.verdict)) && (!jobs.length || jobs.includes(s.job))),
     };
   };
 
   /** How alike the copies of a group are, in words. "The same" allows for other function names, layout, comments, text in quotes and numbers. */
   exports.alike = (g) => (g.alike === undefined ? 'nearly the same code' : g.alike >= 1 ? 'the same code' : `at least ${Math.round(g.alike * 100)}% alike`);
+
+  /** Every finding once, by kind: where it is, and the functions behind it. Only the places that fit the filter count as its places. */
+  exports.list = function list(state, where = {}) {
+    const { copies, missed, sites } = exports.filter(state, { ...where, verdicts: ['Unsafe'] });
+    const fit = fits(where);
+    const here = (functions) => functions.filter((f) => fit(f, f.name));
+    return {
+      missed: missed && missed.map((m) => ({ kind: 'missed', functions: here([m.missed]).length ? [m.missed] : [m.changed], of: m })),
+      hangs: sites && sites.map((s) => ({ kind: 'hangs', functions: [{ file: s.file, line: s.line, name: s.method }], of: s })),
+      copies: copies && copies.map((g) => ({ kind: 'copies', functions: here(g.functions), of: g })),
+    };
+  };
+
+  /**
+   * Findings in a tree of folders, or under their files or projects. One with copies in two folders is under both, because
+   * someone who looks at either should see it; a count says how many different ones there are below.
+   * @param {'folders' | 'files' | 'projects' | 'none'} by
+   */
+  exports.arrange = function arrange(findings, by) {
+    const top = { name: '', path: '', below: new Map(), all: new Set(), own: new Map() };
+    for (const finding of findings) {
+      top.all.add(finding);
+      for (const f of finding.functions) {
+        const at = by === 'none' ? '' : placeOf(f.file, by);
+        let node = top;
+        for (const part of by === 'folders' ? at.split('/') : at ? [at] : []) {
+          if (!node.below.has(part)) node.below.set(part, { name: part, path: node.path ? `${node.path}/${part}` : part, below: new Map(), all: new Set(), own: new Map() });
+          node = node.below.get(part);
+          node.all.add(finding);
+        }
+        node.own.set(finding, [...(node.own.get(finding) ?? []), f]);
+      }
+    }
+    const finish = (node) => {
+      let children = [...node.below.values()].map(finish).sort((a, b) => a.name.localeCompare(b.name));
+      const own = [...node.own].map(([finding, functions]) => ({ ...finding, functions }));
+      // A folder that only holds one other folder is not worth a click.
+      if (node !== top && !own.length && children.length === 1) return { ...children[0], name: `${node.name}/${children[0].name}` };
+      return { name: node.name, path: node.path, count: node.all.size, children, own };
+    };
+    return finish(top);
+  };
+
+  /** What was read and what was not, so that a missing project is never taken for a clean one. */
+  exports.wasRead = function wasRead(state) {
+    const old = (p) => (p.old ? ' Results from before are still shown.' : '');
+    const row = (p, texts, wrong) => ({ name: p.name, text: texts[p.state] ?? '', wrong, busy: p.state === 'waiting' });
+    return [
+      ...state.projects.map((p) => row(p, {
+        waiting: 'not read yet', done: `${count(p.files, 'file')}, ${count(p.functions, 'function')} read for copies`, 'no-code': 'no C#, TypeScript, JavaScript or Python file that git tracks',
+        'no-git': 'not a git repository, so not read for copies', failed: `could not be read for copies: ${p.error}${old(p)}`,
+      }, p.state === 'failed' || p.state === 'no-git')),
+      ...state.targets.map((t) => row(t, {
+        waiting: 'not checked for hangs yet', done: `${count(t.methods, 'method')} looked at for hangs${t.notChecked?.length ? `. Not checked, because references did not load (restore the packages first): ${t.notChecked.join(', ')}` : ''}`,
+        failed: `could not be checked for hangs: ${t.error}${old(t)}`, skipped: 'not checked: Imara stops at 12 solutions. Choose one with the setting imara.solution',
+      }, t.state === 'failed' || t.state === 'skipped' || !!t.notChecked?.length)),
+    ];
+  };
 })(typeof module === 'undefined' ? (globalThis.imara = {}) : module.exports);

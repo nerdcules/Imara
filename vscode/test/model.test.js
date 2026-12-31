@@ -5,8 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 const { isSource, findRepositories, findLoose, named, shownPath, locate, projectFolders, pickTargets, readable, mergeSites, events } = require('../src/model');
-const { findings } = require('../src/tree');
-const { buildMap, buildGrid, between, numbers, places, filter, alike } = require('../media/map');
+const { buildMap, buildGrid, between, numbers, places, filter, alike, list, arrange, wasRead } = require('../media/map');
 
 const f = (file, name, line = 1) => ({ file, name, line, lastLine: line + 9 });
 const group = (repeated, extraLines, ...functions) => ({ repeated, extraLines, functions });
@@ -126,10 +125,38 @@ test('the grid counts the lines that two files repeat, and those a file repeats 
   assert.deepEqual(buildGrid(groups, missed, 'files', 2).names, ['api/A.cs', 'ui/a.ts']);
   assert.deepEqual([['ui/a.ts', 'ui/b.ts'], ['ui/b.ts', 'ui/b.ts'], ['ui/a.ts', 'ui/a.ts']].map(([a, b]) => between(groups, { a, b, by: 'files' }).length), [1, 1, 0]);
 });
-test('the list behind the icon has only sections with something in them', () => {
-  const copies = [{ ...group(0, 9, f('a.cs', 'A'), f('b.cs', 'B')), alike: 1, advice: 'Merge.' }];
-  const found = findings({ copies, missed: [], sites: [site('X.Get', 'Safe'), site('X.Run', 'Unsafe')] }, [{ name: 'old', state: 'no-git' }, { name: 'ui', state: 'done' }], [{ name: 'A.sln', state: 'done', notChecked: ['A'] }]);
-  assert.deepEqual(found.map((s) => [s.label, s.count]), [['C# methods that can hang', 1], ['Repeated code', 1], ['Not read', 2]]);
-  assert.deepEqual([found[1].children[0].about, found[1].children[0].tip, found[1].children[0].children.length], ['2 copies, the same code', 'Merge.', 2]);
-  assert.deepEqual(findings(nothing, [], []), []);
+test('a finding is under every folder that holds a copy, and counts once', () => {
+  const copies = [group(0, 9, f('ui/src/orders/a.ts', 'a'), f('ui/src/users/b.ts', 'b')), group(0, 5, f('ui/src/orders/a.ts', 'c', 30), f('api/C.cs', 'd'))];
+  const found = list({ copies, missed: null, sites: [] });
+  assert.deepEqual([found.missed, found.hangs], [null, []]);
+  const shape = (n) => [n.name, n.count, n.own.map((o) => o.functions.map((x) => x.name).join()), n.children.map(shape)];
+  assert.deepEqual(shape(arrange(found.copies, 'folders')), ['', 2, [], [
+    ['api', 1, ['d'], []],
+    ['ui/src', 2, [], [['orders', 2, ['a', 'c'], []], ['users', 1, ['b'], []]]],
+  ]]);
+  assert.deepEqual(arrange(found.copies, 'files').children.map((c) => [c.name, c.count]), [['api/C.cs', 1], ['ui/src/orders/a.ts', 2], ['ui/src/users/b.ts', 1]]);
+  assert.deepEqual(arrange(found.copies, 'projects').children.map((c) => [c.name, c.count]), [['api', 1], ['ui', 2]]);
+  assert.equal(arrange(found.copies, 'none').own.length, 2);
+});
+test('a filtered list shows only the places that fit', () => {
+  const state = {
+    copies: [group(0, 9, f('ui/a.ts', 'a'), f('api/B.cs', 'b'))],
+    missed: [miss(f('ui/a.ts', 'a'), f('api/B.cs', 'b'))],
+    sites: [site('X.Run', 'Unsafe', 1, 'api/X.cs'), site('X.Get', 'Safe', 5, 'api/X.cs')],
+  };
+  const files = (where) => Object.values(list(state, where)).map((l) => l.map((x) => x.functions.map((y) => y.file).join()));
+  assert.deepEqual(files({}), [['api/B.cs'], ['api/X.cs'], ['ui/a.ts,api/B.cs']]);
+  assert.deepEqual(files({ place: 'ui' }), [['ui/a.ts'], [], ['ui/a.ts']]);
+  assert.equal(list(state, { place: 'ui' }).copies[0].of.functions.length, 2);
+  assert.deepEqual(files({ text: 'x.run' }), [[], ['api/X.cs'], []]);
+});
+test('a file in the top folder has a place too', () => {
+  assert.deepEqual(arrange(list({ sites: [site('A.Run', 'Unsafe')] }).hangs, 'folders').children.map((c) => c.name), ['(top folder)']);
+});
+test('what was not read is named with its reason', () => {
+  const rows = wasRead({ projects: [{ name: 'ui', state: 'done', files: 1, functions: 2 }, { name: 'old', state: 'no-git' }], targets: [{ name: 'A.sln', state: 'done', methods: 0, notChecked: ['A'] }, { name: 'B.sln', state: 'failed', error: 'No.', old: true }] });
+  assert.deepEqual(rows.map((r) => r.wrong), [false, true, true, true]);
+  assert.equal(rows[0].text, '1 file, 2 functions read for copies');
+  assert.match(rows[2].text, /restore the packages first\): A$/);
+  assert.match(rows[3].text, /No\. Results from before are still shown\.$/);
 });

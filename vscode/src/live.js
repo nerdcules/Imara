@@ -5,15 +5,20 @@ const path = require('node:path');
 const vscode = require('vscode');
 const { findImara, run, runImara, Job } = require('./run');
 const { isSource, findRepositories, findLoose, named, shownPath, locate, projectFolders, pickTargets, readable, mergeSites, events, within } = require('./model');
+const { explain, causes } = require('./diagnostics');
 const { numbers } = require('../media/map');
 
 const COPIES_SECONDS = 120;
 const HANG_SECONDS = 300;
 const MOST_TARGETS = 12;
 
+/** How long the parts of a run took inside the imara program, and its memory. An older program does not say. */
+const parts = ({ performance: p }) => (p ? { ...Object.fromEntries(Object.entries(p.milliseconds).map(([name, ms]) => [`${name}Ms`, ms])), memoryMb: p.peakMemoryMb } : {});
+
 class Live {
-  constructor(context) {
+  constructor(context, diagnostics) {
     this.context = context;
+    this.diagnostics = diagnostics;
     this.children = new Set();
     this.watchers = [];
     this.projects = [];
@@ -23,8 +28,8 @@ class Live {
     this.log = [];
     this.history = [];
     this.changed = new vscode.EventEmitter();
-    this.copiesJob = new Job(() => this.scanCopies(), 300);
-    this.hangJob = new Job(() => this.scanHang(), 2000);
+    this.copiesJob = new Job(() => this.scanCopies(), 300, (error) => this.broken('copies', error));
+    this.hangJob = new Job(() => this.scanHang(), 2000, (error) => this.broken('hangs', error));
   }
 
   get folders() {
@@ -39,11 +44,18 @@ class Live {
     return { seconds, cwd: this.context.extensionPath, running: this.children };
   }
 
+  /** An error of Imara's own, which nothing expected. */
+  broken(job, error) {
+    this.diagnostics.warn('unexpected error', { job, ...explain(error) });
+    this.set(job === 'hangs' ? 'hang' : job, { state: 'done' });
+  }
+
   imara() {
     return findImara(this.setting('path'), this.context.extensionPath);
   }
 
   async start() {
+    const started = Date.now();
     const found = [];
     for (const folder of this.folders) {
       const root = folder.uri.fsPath;
@@ -65,16 +77,20 @@ class Live {
     }
     this.targets = [];
     this.watch();
+    this.diagnostics.info('window read', { ms: Date.now() - started, folders: this.folders.length, repositories: this.projects.filter((p) => p.git).length, notInGit: this.projects.filter((p) => !p.git).length, live: !!this.setting('live'), hangChecks: this.setting('hangChecks'), ownProgram: !!this.setting('path') });
     if (this.setting('live')) this.scan(false);
     else this.changed.fire('state');
   }
 
   async gitRoot(folder) {
     try {
-      const { code, stdout } = await run('git', ['-C', folder, 'rev-parse', '--show-cdup'], this.options(20));
+      const { code, stdout, stderr } = await run('git', ['-C', folder, 'rev-parse', '--show-cdup'], this.options(20));
+      // Git also refuses a folder that another account owns, which looks like no repository.
+      if (code !== 0) this.diagnostics.info('git gave no repository', { folder: this.folders.findIndex((f) => f.uri.fsPath === folder) + 1, causes: causes(stderr) });
       // The way up, not the full path: git resolves links, and the files VS Code names would then seem to be elsewhere.
       return code === 0 ? path.resolve(folder, stdout.trim()) : null;
-    } catch {
+    } catch (error) {
+      this.diagnostics.warn('git did not run', explain(error));
       return null;
     }
   }
@@ -145,8 +161,10 @@ class Live {
       const imara = this.imara();
       const committed = await this.withCommit(projects);
       const roots = (list) => ['copies', ...list.map((p) => p.root)];
+      const program = [];
+      const heard = (h) => program.push(h);
       const [copies, changed] = await Promise.all([
-        runImara(imara, roots(projects), this.options(COPIES_SECONDS)),
+        runImara(imara, roots(projects), { ...this.options(COPIES_SECONDS), heard }),
         // A repository without a commit has nothing to compare with.
         committed.length ? runImara(imara, [...roots(committed), '--changed'], this.options(COPIES_SECONDS)) : { missed: [] },
       ]);
@@ -155,6 +173,9 @@ class Live {
         Object.assign(p, { files, functions, error, state: error ? 'failed' : files ? 'done' : 'no-code' });
       });
       this.take(this.found, readable(copies, projects, changed, committed));
+      const { missed, repeated, extraLines } = numbers(this.results);
+      this.diagnostics.info('copies read', { ms: Date.now() - started, ...parts(copies), kb: program[0].kb, repositories: projects.length, files: copies.files, functions: copies.functions, groups: repeated, extraLines, missed });
+      projects.forEach((p) => p.error && this.diagnostics.warn('repository not read', { project: this.projects.indexOf(p) + 1, ...explain({ message: p.error }) }));
     } catch (error) {
       if (/^no TypeScript/.test(error.message)) {
         for (const p of projects) p.state = 'no-code';
@@ -162,6 +183,7 @@ class Live {
       } else {
         // An old result stays on screen, marked as old.
         for (const p of projects) Object.assign(p, { state: 'failed', error: error.message });
+        this.diagnostics.warn('copies failed', { ms: Date.now() - started, repositories: projects.length, ...explain(error) });
       }
       return done();
     }
@@ -184,18 +206,29 @@ class Live {
       this.targets = targets.map((t) => ({ ...before.find((b) => b.file === t.file), ...t, name: this.show(t.file), state: 'waiting', due: true }));
       for (const t of this.targets.slice(MOST_TARGETS)) Object.assign(t, { state: 'skipped', due: false });
       this.checked = this.targets;
+      this.diagnostics.info('solutions found', { ms: Date.now() - started, solutions: targets.length, skipped: Math.max(0, targets.length - MOST_TARGETS) });
     }
     const { targets } = this;
     for (const target of targets.filter((t) => t.due)) {
       target.due = false;
-      if (target.error && !target.folders.length) continue;
+      const about = { solution: targets.indexOf(target) + 1, kind: path.extname(target.file).slice(1).toLowerCase(), projects: target.folders.length };
+      if (target.error && !target.folders.length) {
+        this.diagnostics.warn('hangs failed', { ...about, ...explain({ message: target.error }) });
+        continue;
+      }
+      const began = Date.now();
+      let heard;
       this.set('hang', { ...this.status.hang, state: 'running', what: target.name });
       try {
-        const result = await runImara(this.imara(), ['check', target.file], this.options(HANG_SECONDS));
+        const result = await runImara(this.imara(), ['check', target.file], { ...this.options(HANG_SECONDS), heard: (h) => (heard = h) });
         const sites = result.sites.filter((s) => s.verdict !== 'NotApplicable').map((s) => ({ ...s, file: this.show(path.resolve(path.dirname(target.file), s.file)) }));
         this.take(target, { sites, notChecked: result.notChecked, state: 'done', error: null });
+        const of = (verdict) => sites.filter((s) => s.verdict === verdict).length;
+        const fields = { ...about, ms: Date.now() - began, ...parts(result), kb: heard.kb, unsafe: of('Unsafe'), safe: of('Safe'), notJudged: of('NotJudged'), notChecked: result.notChecked.length, messages: heard.stderr.split('\n').filter((l) => l.trim()).length, causes: causes(heard.stderr) };
+        this.diagnostics[result.notChecked.length ? 'warn' : 'info']('hangs checked', fields);
       } catch (error) {
         this.take(target, { state: 'failed', error: error.message });
+        this.diagnostics.warn('hangs failed', { ...about, ms: Date.now() - began, ...explain(error) });
       }
     }
     this.set('hang', { state: targets.length ? 'done' : 'none', time: Date.now(), took: Date.now() - started });

@@ -1,31 +1,16 @@
 'use strict';
-// Every text from the project is set with textContent, never as HTML.
-const vscode = acquireVsCodeApi();
-addEventListener('error', (e) => vscode.postMessage({ type: 'error', text: `${e.message} (${e.filename}:${e.lineno})` }));
-const $ = (id) => document.getElementById(id);
 const ROW = 26;
-const SIGN = { Unsafe: '✕', Safe: '✓', NotJudged: '?' };
-const JOBS = { Program: 'program', Download: 'download' };
 let state; // everything found
 let seen; // what is left of it after the filters
 const chosen = { view: 'all', place: '', text: '', verdicts: [], jobs: [], together: false, everyGroup: false, by: 'files', pair: null, ...vscode.getState() };
 
-function el(tag, props = {}, ...children) {
-  const { data, ...rest } = props;
-  const node = Object.assign(document.createElement(tag), rest);
-  Object.assign(node.dataset, data);
-  node.append(...children.filter((c) => c !== null && c !== undefined && c !== false));
-  return node;
-}
 function svg(tag, attributes, ...children) {
   const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
   for (const [k, v] of Object.entries(attributes)) node.setAttribute(k, v);
   node.append(...children);
   return node;
 }
-const count = (n = 0, one, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 const clock = (time) => new Date(time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-const open = (f) => vscode.postMessage({ type: 'open', file: f.file, line: f.line });
 const filtered = () => !!(chosen.place || chosen.text.trim());
 
 function drawHeader() {
@@ -41,21 +26,12 @@ function drawHeader() {
 
 /** What was read and what was not, so that a missing project is never taken for a clean one. */
 function drawRead() {
-  const old = (p) => (p.old ? ' Results from before are still shown.' : '');
-  const projects = state.projects.map((p) => [p.name, {
-    waiting: 'not read yet', done: `${count(p.files, 'file')}, ${count(p.functions, 'function')} read for copies`, 'no-code': 'no C#, TypeScript, JavaScript or Python file that git tracks',
-    'no-git': 'not a git repository, so not read for copies', failed: `could not be read for copies: ${p.error}${old(p)}`,
-  }[p.state], p.state === 'failed' || p.state === 'no-git']);
-  const targets = state.targets.map((t) => [t.name, {
-    waiting: 'not checked for hangs yet', done: `${count(t.methods, 'method')} looked at for hangs${t.notChecked?.length ? `. Not checked, because references did not load (restore the packages first): ${t.notChecked.join(', ')}` : ''}`,
-    failed: `could not be checked for hangs: ${t.error}${old(t)}`, skipped: 'not checked: Imara stops at 12 solutions. Choose one with the setting imara.solution',
-  }[t.state], t.state === 'failed' || t.state === 'skipped' || !!t.notChecked?.length]);
-  const all = [...projects, ...targets];
-  const bad = all.filter(([, , wrong]) => wrong).length;
+  const all = imara.wasRead(state);
+  const bad = all.filter((p) => p.wrong).length;
   const summary = $('read').firstElementChild;
   summary.textContent = `${count(state.projects.length, 'project')} and ${count(state.targets.length, 'C# solution')} found${bad ? `, ${bad} not fully read` : ''}`;
   summary.className = bad ? 'bad' : '';
-  $('read').lastElementChild.replaceChildren(...all.map(([name, text, wrong]) => el('li', { className: wrong ? 'bad' : '' }, `${name} `, el('span', { textContent: text ?? '' }))));
+  $('read').lastElementChild.replaceChildren(...all.map((p) => el('li', { className: p.wrong ? 'bad' : '' }, `${p.name} `, el('span', { textContent: p.text }))));
 }
 
 function drawFilters() {
@@ -63,12 +39,7 @@ function drawFilters() {
   for (const b of document.querySelectorAll('[data-verdict]')) b.setAttribute('aria-pressed', chosen.verdicts.includes(b.dataset.verdict));
   for (const b of document.querySelectorAll('[data-job]')) b.setAttribute('aria-pressed', chosen.jobs.includes(b.dataset.job));
   document.querySelector('[data-together]').setAttribute('aria-pressed', chosen.together);
-  const places = imara.places(state);
-  if (chosen.place && !places.includes(chosen.place) && state.copies) chosen.place = '';
-  $('place-label').hidden = !places.length;
-  $('place-label').firstChild.data = state.projects.length > 1 ? 'Project ' : 'Folder ';
-  $('place').replaceChildren(el('option', { value: '', textContent: 'All' }), ...places.map((p) => el('option', { value: p, textContent: p })));
-  $('place').value = chosen.place;
+  chosen.place = fillPlaces(state, chosen.place);
   if (document.activeElement !== $('text')) $('text').value = chosen.text;
 
   if (chosen.by === 'projects' && state.projects.length < 2) chosen.by = 'files';
@@ -246,10 +217,6 @@ function pulse(file) {
   head.classList.add('pulse');
 }
 
-const place = (f) => `${f.file}:${f.line}`;
-const compare = (a, b) => el('button', { className: 'compare', textContent: 'Compare', title: `${a.name} and ${b.name} side by side`, onclick: () => vscode.postMessage({ type: 'compare', a, b }) });
-const line = (f, other) => el('div', { className: 'fn' }, el('button', { onclick: () => open(f) }, `${f.name} `, el('span', { textContent: place(f) })), other && compare(other, f));
-
 function drawMissed() {
   const pairs = seen.missed ?? [];
   $('missed').replaceChildren(...(pairs.length ? pairs.map((m) => el('div', { className: 'group' },
@@ -337,8 +304,10 @@ addEventListener('message', ({ data }) => {
     drawLog();
     // Redraw only after a new result, so that a scan does not disturb what someone is pointing at.
     const results = (s) => JSON.stringify([s.copies, s.missed, s.sites, s.history, s.projects.map((p) => p.name), ...(s.copies && s.sites ? [] : [s.status.copies.state, s.status.hang.state])]);
-    if (!before || results(before) !== results(state)) draw();
+    if (!before || results(before) !== results(state)) timed(draw);
     if (!before) pulse(state.touched);
+  } else if (data.type === 'choose') {
+    choose({ place: '', text: '', pair: null, verdicts: [], jobs: [], together: false, ...data.what });
   } else if (state && data.type === 'touched') {
     state.touched = data.file;
     pulse(data.file);
@@ -363,4 +332,5 @@ for (const b of document.querySelectorAll('[data-view]')) b.onclick = () => choo
 for (const b of document.querySelectorAll('[data-verdict]')) b.onclick = () => choose({ verdicts: toggled(chosen.verdicts, b.dataset.verdict) });
 for (const b of document.querySelectorAll('[data-job]')) b.onclick = () => choose({ jobs: toggled(chosen.jobs, b.dataset.job) });
 document.querySelector('[data-together]').onclick = () => choose({ together: !chosen.together });
+for (const p of document.querySelectorAll('[data-about]')) p.textContent = imara.KINDS[p.dataset.about].about;
 vscode.postMessage({ type: 'ready' });

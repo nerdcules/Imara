@@ -8,7 +8,7 @@ namespace Imara;
 /// <summary>What a check found, over the whole solution. <see cref="NotChecked"/> names projects whose references did not load.</summary>
 /// <param name="GeneratedSkipped">Unsafe methods left out because a tool writes their file, so a fix there would be lost.</param>
 /// <param name="Suggested">The best method that does the whole job and exists in every project with a problem.</param>
-internal sealed record CheckResult(IReadOnlyList<CheckedMethod> Sites, IReadOnlyList<string> NotChecked, int TestProjectsSkipped, KnownMethod? Suggested = null, int GeneratedSkipped = 0)
+internal sealed record CheckResult(IReadOnlyList<CheckedMethod> Sites, IReadOnlyList<string> NotChecked, int TestProjectsSkipped, KnownMethod? Suggested = null, int GeneratedSkipped = 0, Stopwatches? Times = null)
 {
     public IEnumerable<CheckedMethod> Unsafe => Sites.Where(s => s.Verdict == Verdict.Unsafe);
 
@@ -23,6 +23,7 @@ internal static class CheckCommand
 
     public static async Task<int> RunAsync(string target, bool json, bool includeTests, MethodCatalogue known, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
+        var times = new Stopwatches();
         using var workspace = await SolutionLoader.OpenAsync(target, error.WriteLine, cancellationToken);
         var projects = workspace.CurrentSolution.Projects.Where(p => p.Language == LanguageNames.CSharp).ToList();
         if (projects.Count == 0)
@@ -31,13 +32,14 @@ internal static class CheckCommand
             return 2;
         }
 
-        var result = await CheckAsync(projects, includeTests, cancellationToken, known);
+        times.Done("load");
+        var result = await CheckAsync(projects, includeTests, cancellationToken, known, times);
         var root = Path.GetDirectoryName(target)!;
         output.WriteLine(json ? ToJson(result, root) : ToText(result, root));
         return result.ExitCode;
     }
 
-    internal static async Task<CheckResult> CheckAsync(IEnumerable<Project> projects, bool includeTests, CancellationToken cancellationToken, MethodCatalogue? methods = null)
+    internal static async Task<CheckResult> CheckAsync(IEnumerable<Project> projects, bool includeTests, CancellationToken cancellationToken, MethodCatalogue? methods = null, Stopwatches? times = null)
     {
         var known = methods ?? MethodCatalogue.BuiltIn;
         List<KnownMethod>? suggestions = null;
@@ -64,6 +66,7 @@ internal static class CheckCommand
             compilations.Add((project.Name, compilation));
         }
 
+        times?.Done("compile");
         var callers = new Callers([.. compilations.Select(c => c.Compilation)], cancellationToken);
         foreach (var (name, compilation) in compilations)
         {
@@ -89,7 +92,8 @@ internal static class CheckCommand
             }
         }
 
-        return new CheckResult([.. sites.Values.OrderBy(s => s.File, StringComparer.OrdinalIgnoreCase).ThenBy(s => s.Line)], notChecked, skipped, suggestions?.FirstOrDefault(), generated.Count);
+        times?.Done("judge");
+        return new CheckResult([.. sites.Values.OrderBy(s => s.File, StringComparer.OrdinalIgnoreCase).ThenBy(s => s.Line)], notChecked, skipped, suggestions?.FirstOrDefault(), generated.Count, times);
     }
 
     private static bool IsGenerated(SyntaxTree tree, CancellationToken cancellationToken)
@@ -202,6 +206,7 @@ internal static class CheckCommand
         result.TestProjectsSkipped,
         result.GeneratedSkipped,
         Suggested = result.Suggested?.Method,
+        Performance = result.Times?.ToJson(),
     }, Json);
 
     private static string At(CheckedMethod site, string root) => $"{Relative(site, root)}:{site.Line}";

@@ -1,78 +1,11 @@
 'use strict';
-const crypto = require('node:crypto');
-const fs = require('node:fs');
-const path = require('node:path');
+const os = require('node:os');
 const vscode = require('vscode');
 const { Live } = require('./live');
-const tree = require('./tree');
+const { Panel, Findings, readExcerpt } = require('./pages');
+const { Diagnostics } = require('./diagnostics');
+const read = require('./read');
 const { numbers } = require('../media/map');
-
-/** The live view, in an editor tab. */
-class Panel {
-  constructor(context, live) {
-    this.context = context;
-    this.live = live;
-  }
-
-  open() {
-    if (this.panel) {
-      this.panel.reveal();
-      return;
-    }
-    const media = vscode.Uri.joinPath(this.context.extensionUri, 'media');
-    const panel = vscode.window.createWebviewPanel('imara.live', 'Imara Live', { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true }, { enableScripts: true, localResourceRoots: [media] });
-    this.panel = panel;
-    panel.iconPath = vscode.Uri.joinPath(media, 'logo.svg');
-    const uri = (file) => panel.webview.asWebviewUri(vscode.Uri.joinPath(media, file));
-    const nonce = crypto.randomBytes(16).toString('hex');
-    panel.webview.html = fs.readFileSync(path.join(media.fsPath, 'live.html'), 'utf8')
-      .replace('<!--csp-->', `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${panel.webview.cspSource}; style-src ${panel.webview.cspSource}; script-src 'nonce-${nonce}'">`)
-      .replace('live.css', uri('live.css')).replace('logo.svg', uri('logo.svg'))
-      .replace(/<script src="(map|live)\.js"/g, (_, name) => `<script nonce="${nonce}" src="${uri(`${name}.js`)}"`);
-    panel.webview.onDidReceiveMessage((m) => this.heard(m));
-    panel.onDidDispose(() => (this.panel = undefined));
-  }
-
-  /** @param {'state' | 'touched' | 'active'} what */
-  send(what) {
-    if (!this.panel) return;
-    const { touchedFile, active } = this.live;
-    this.panel.webview.postMessage(what === 'state' ? this.live.view() : { type: what, file: what === 'touched' ? touchedFile : active });
-  }
-
-  async heard(message) {
-    if (message.type === 'ready') this.send('state');
-    if (message.type === 'error') console.error(`Imara's live view: ${message.text}`);
-    if (message.type === 'scan') this.live.scan(true);
-    // Beside the live view, not over it.
-    const viewColumn = this.panel?.viewColumn === vscode.ViewColumn.One ? vscode.ViewColumn.Two : vscode.ViewColumn.One;
-    try {
-      if (message.type === 'open') {
-        const file = this.live.locate(String(message.file));
-        if (!file) return;
-        const at = new vscode.Position(Math.max(0, (Number(message.line) || 1) - 1), 0);
-        await vscode.window.showTextDocument(vscode.Uri.file(file), { viewColumn, selection: new vscode.Range(at, at) });
-      }
-      if (message.type === 'compare') {
-        const [a, b] = [message.a, message.b].map((f) => ({ name: String(f.name), uri: this.excerpt(f) }));
-        if (a.uri && b.uri) await vscode.commands.executeCommand('vscode.diff', a.uri, b.uri, `${a.name} ↔ ${b.name}`, { viewColumn, preview: true });
-      }
-    } catch (error) {
-      vscode.window.showWarningMessage(`Imara could not open that: ${error.message}`);
-    }
-  }
-
-  /** An address for one function of a file, which readExcerpt turns into its text. */
-  excerpt(f) {
-    const file = this.live.locate(String(f.file));
-    return file && vscode.Uri.file(file).with({ scheme: 'imara-function', query: `${Number(f.line)}-${Number(f.lastLine)}` });
-  }
-}
-
-function readExcerpt(uri) {
-  const [first, last] = uri.query.split('-').map(Number);
-  return fs.readFileSync(uri.with({ scheme: 'file', query: '' }).fsPath, 'utf8').split(/\r?\n/).slice(first - 1, last).join('\n');
-}
 
 function showProblems(live, diagnostics) {
   const byFile = new Map();
@@ -138,15 +71,25 @@ class CopyLens {
   }
 }
 
+/** The report opens as a text that is not saved, so that someone reads it before it goes anywhere. */
+async function showReport(diagnostics) {
+  await vscode.window.showTextDocument(await vscode.workspace.openTextDocument({ language: 'markdown', content: diagnostics.report() }));
+}
+
 function activate(context) {
-  const live = new Live(context);
-  const panel = new Panel(context, live);
+  // VS Code writes this to a file in its own log folder, and removes old ones.
+  const channel = vscode.window.createOutputChannel('Imara', { log: true });
+  const log = new Diagnostics(channel);
+  log.info('started', { imara: context.extension.packageJSON.version, vscode: vscode.version, system: process.platform, release: os.release().split('-')[0], computer: process.arch, processors: os.cpus().length, memoryGb: os.totalmem() / 2 ** 30, remote: !!vscode.env.remoteName });
+  const live = new Live(context, log);
+  const panel = new Panel(context, live, log);
+  const findings = new Findings(context, live, log, panel);
   const diagnostics = vscode.languages.createDiagnosticCollection('imara');
   const item = vscode.window.createStatusBarItem('imara.status', vscode.StatusBarAlignment.Left, 0);
   item.name = 'Imara';
   item.command = 'imara.openLive';
   const lens = new CopyLens(live);
-  const list = tree.register(vscode, live);
+  const list = read.register(vscode, live);
   const follow = (editor) => {
     if (!editor || editor.document.uri.scheme !== 'file') return;
     live.active = live.show(editor.document.uri.fsPath);
@@ -161,17 +104,23 @@ function activate(context) {
   const withFolder = (action) => () => (live.folders.length ? action() : vscode.window.showInformationMessage('Open a folder first.'));
 
   context.subscriptions.push(
-    live, diagnostics, item, lens.stale, list,
+    channel, live, diagnostics, item, lens.stale, list,
     live.changed.event((what) => {
       panel.send(what);
       if (what !== 'state') return;
+      const started = performance.now();
+      findings.send(what);
       showStatus(live, item);
       showProblems(live, diagnostics);
       list.refresh();
       lens.stale.fire();
+      const ms = performance.now() - started;
+      if (ms >= 50) log.info('results shown', { ms });
     }),
     vscode.commands.registerCommand('imara.openLive', withFolder(() => panel.open())),
-    vscode.commands.registerCommand('imara.open', (at) => panel.heard({ type: 'open', file: at.file, line: at.line })),
+    vscode.window.registerWebviewViewProvider('imara.findings', findings),
+    vscode.commands.registerCommand('imara.showLog', () => channel.show()),
+    vscode.commands.registerCommand('imara.report', () => showReport(log)),
     vscode.commands.registerCommand('imara.scan', withFolder(() => live.scan(true))),
     vscode.window.onDidChangeActiveTextEditor(follow),
     vscode.workspace.registerTextDocumentContentProvider('imara-function', { provideTextDocumentContent: readExcerpt }),
@@ -185,7 +134,7 @@ function activate(context) {
   );
   showStatus(live, item);
   start();
-  return { live, panel, list };
+  return { live, panel, findings, list, log };
 }
 
 module.exports = { activate };

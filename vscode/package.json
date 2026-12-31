@@ -2,7 +2,7 @@
   "name": "imara",
   "displayName": "Imara",
   "description": "A live picture of repeated code, changes that missed a copy, and C# methods that can hang.",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "publisher": "nerdcules",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -20,15 +20,22 @@
   "contributes": {
     "commands": [
       { "command": "imara.openLive", "title": "Open Live View", "category": "Imara", "icon": "$(open-preview)" },
-      { "command": "imara.scan", "title": "Scan Now", "category": "Imara", "icon": "$(refresh)" }
+      { "command": "imara.scan", "title": "Scan Now", "category": "Imara", "icon": "$(refresh)" },
+      { "command": "imara.showLog", "title": "Show Diagnostic Log", "category": "Imara" },
+      { "command": "imara.report", "title": "Create Diagnostic Report", "category": "Imara" }
     ],
     "viewsContainers": { "activitybar": [{ "id": "imara", "title": "Imara", "icon": "media/bar.svg" }] },
-    "views": { "imara": [{ "id": "imara.findings", "name": "Findings" }] },
-    "viewsWelcome": [{ "view": "imara.findings", "contents": "Open a folder to see its repeated code.\n[Open Folder](command:vscode.openFolder)", "when": "workspaceFolderCount == 0" }],
+    "views": { "imara": [
+      { "id": "imara.findings", "name": "Findings", "type": "webview", "when": "workspaceFolderCount != 0", "initialSize": 4 },
+      { "id": "imara.read", "name": "What was read", "initialSize": 1 }
+    ] },
+    "viewsWelcome": [{ "view": "imara.read", "contents": "Open a folder to see its repeated code.\n[Open Folder](command:vscode.openFolder)", "when": "workspaceFolderCount == 0" }],
     "menus": {
       "view/title": [
         { "command": "imara.openLive", "when": "view == imara.findings", "group": "navigation@1" },
-        { "command": "imara.scan", "when": "view == imara.findings", "group": "navigation@2" }
+        { "command": "imara.scan", "when": "view == imara.findings", "group": "navigation@2" },
+        { "command": "imara.showLog", "when": "view == imara.findings", "group": "1_log@1" },
+        { "command": "imara.report", "when": "view == imara.findings", "group": "1_log@2" }
       ]
     },
     "configuration": {

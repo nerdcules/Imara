@@ -1,0 +1,28 @@
+body { margin: 0; padding: 8px 14px 24px; color: var(--ink); font: var(--vscode-font-size, 13px)/1.45 var(--vscode-font-family, "Segoe UI", system-ui, sans-serif); }
+#text { width: 100%; }
+#choices { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--soft); }
+#choices select { max-width: 150px; padding: 2px 6px; }
+#shown { margin: 8px 0 0; }
+#shown:empty { display: none; }
+#shown button { margin-left: 8px; padding: 0; }
+
+section { border-top: 1px solid var(--rule); margin-top: 12px; padding-top: 10px; }
+h2 { display: flex; align-items: baseline; gap: 8px; font-size: 1.08em; font-weight: 600; }
+h2::before { content: ""; align-self: center; flex: none; width: 9px; height: 9px; border-radius: 2px; background: var(--tone); }
+h2 .quiet { margin-left: auto; padding: 0; font-size: .92em; font-weight: 400; white-space: nowrap; }
+.missed { --tone: var(--missed); } .hangs { --tone: var(--bad); } .copies { --tone: var(--arch); }
+section > p { margin: 3px 0 8px; }
+.number { color: var(--soft); font-variant-numeric: tabular-nums; font-weight: 400; }
+
+summary { cursor: pointer; padding: 3px 4px; border-radius: 3px; overflow-wrap: anywhere; }
+summary:hover, .item:hover { background: var(--hover); }
+summary:focus-visible { outline: 1px solid var(--focus); outline-offset: -1px; }
+.inside { margin-left: 8px; padding-left: 10px; border-left: 1px solid var(--rule); }
+.item { display: block; width: 100%; padding: 4px; border-radius: 3px; overflow-wrap: anywhere; }
+.item b, summary b { font-weight: 600; }
+.item span, summary span.soft { display: block; }
+.group { padding: 2px 0 8px 14px; }
+.fn { flex-wrap: wrap; gap: 0 10px; }
+.fn > button:first-child { margin-left: 0; padding: 3px 4px; }
+.advice { margin: 6px 0 2px 4px; }
+.item .advice { margin: 4px 0 2px; }

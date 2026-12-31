@@ -12,7 +12,14 @@ A live picture of three things in all the projects of your window:
 
 Run **Imara: Open Live View**, or click *Imara* in the status bar. The view updates when you save, and also when an AI agent or git changes files on disk. Above a function, a line says how many copies it has; click it to see them.
 
-The Imara icon in the bar at the side opens the same findings as a list; its number counts missed copies and methods that can hang.
+The Imara icon in the bar at the side opens the same findings as a list. Its number counts missed copies and methods that can hang.
+
+![The findings in the side bar: a filter box, a choice of kind and project, and under Missed copies, Can hang and Repeated code the findings by folder, each with a short explanation](media/findings.png)
+
+- **Filter** by file or function, by kind, and by project.
+- **Group by** folder, file or project. Code with copies in two folders is listed under both, and counts once.
+- Click a missed copy or a method to open it. Open a group of copies to see where they are, compare them and read the advice.
+- **What was read**, below it, lists every project and solution, and what could not be read.
 
 Each group of copies comes with **advice**: where to put the one that stays, which values to make parameters, and when a C# method could be an extension method. It follows fixed rules from what the code shows, so treat it as a start, not a decision.
 
@@ -65,6 +72,19 @@ With a `.vsix` file from the [releases page](https://github.com/nerdcules/Imara/
 How often Imara is right is in the [main README](https://github.com/nerdcules/Imara#limits).
 
 Nothing leaves your computer.
+
+## When something is slow or wrong
+
+Imara keeps a diagnostic log: how long each part of a scan took, how much there was to read, how much memory it used, and what went wrong.
+
+- **Imara: Show Diagnostic Log** shows it as it is written. VS Code also keeps it as a file in its own log folder.
+- **Imara: Create Diagnostic Report** sums it up in a text that you can read, and send to someone if you want to. Imara itself sends nothing.
+
+**It holds nothing from your code.** No code, and no names of files, folders, projects or functions: a solution is only a number. Imara can write only numbers and a fixed list of its own words there, so an error message with a path in it is replaced by its known cause, such as `packages-missing`, or by `other`. This is what a line looks like:
+
+```text
+hangs checked solution=3 kind=csproj projects=1 ms=3129 loadMs=2478 compileMs=159 judgeMs=295 memoryMb=114 unsafe=1 notChecked=0 causes=net-framework-pack-missing
+```
 
 ## Tests
 

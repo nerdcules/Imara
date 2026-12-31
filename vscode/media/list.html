@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!--csp-->
+<meta name="viewport" content="width=device-width">
+<title>Imara findings</title>
+<link rel="stylesheet" href="base.css">
+<link rel="stylesheet" href="list.css">
+</head>
+<body>
+<input id="text" type="search" placeholder="Filter by file or function" aria-label="Filter by file or function">
+<div id="kinds" class="chips" role="group" aria-label="Show"></div>
+<div id="choices">
+  <label id="place-label">Project <select id="place"></select></label>
+  <label>Group by <select id="by">
+    <option value="folders">Folder</option>
+    <option value="files">File</option>
+    <option value="projects">Project</option>
+    <option value="none">Nothing</option>
+  </select></label>
+</div>
+<p id="shown" class="soft" role="status"></p>
+<main id="findings"></main>
+<script src="map.js"></script>
+<script src="page.js"></script>
+<script src="list.js"></script>
+</body>
+</html>

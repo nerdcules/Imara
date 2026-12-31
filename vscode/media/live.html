@@ -5,22 +5,23 @@
 <!--csp-->
 <meta name="viewport" content="width=device-width">
 <title>Imara Live</title>
+<link rel="stylesheet" href="base.css">
 <link rel="stylesheet" href="live.css">
 </head>
 <body>
 <header>
   <img src="logo.svg" alt="" width="36" height="36">
-  <div><h1 id="name">Imara</h1><p id="status" role="status"></p></div>
+  <div><h1 id="name">Imara</h1><p id="status" class="soft" role="status"></p></div>
   <button id="scan">Scan now</button>
 </header>
 <details id="read"><summary></summary><ul></ul></details>
 <dl id="numbers"></dl>
 <div id="filters">
-  <div id="views" role="group" aria-label="Show">
+  <div id="views" class="views" role="group" aria-label="Show">
     <button data-view="all">Everything</button>
     <button data-view="missed">Missed copies</button>
     <button data-view="copies">Repeated code</button>
-    <button data-view="hangs">Hangs</button>
+    <button data-view="hangs">Can hang</button>
   </div>
   <label id="place-label">Project <select id="place"></select></label>
   <input id="text" type="search" placeholder="File or function" aria-label="Show only this file or function">
@@ -28,6 +29,7 @@
 <main id="main">
   <section id="copies">
     <h2>Repeated code <small>C#, TypeScript, JavaScript, Python</small></h2>
+    <p class="soft" data-about="copies"></p>
     <div id="levels" class="chips" role="group" aria-label="Compare">
       <button data-by="files">Files</button>
       <button data-by="folders">Folders</button>
@@ -41,7 +43,8 @@
   </section>
   <div id="side">
     <section id="missed-part">
-      <h2>Copies your change may have missed</h2>
+      <h2>Missed copies</h2>
+      <p class="soft" data-about="missed"></p>
       <div id="missed"></div>
     </section>
     <section id="groups-part">
@@ -51,7 +54,8 @@
       <div id="groups"></div>
     </section>
     <section id="hang-part">
-      <h2>Programs and downloads that can hang <small>C# only</small></h2>
+      <h2>Can hang <small>C# only</small></h2>
+      <p class="soft" data-about="hangs"></p>
       <div class="chips" id="hang-chips">
         <button data-verdict="Unsafe">Can hang</button>
         <button data-verdict="NotJudged">Not judged</button>
@@ -68,6 +72,7 @@
   </div>
 </main>
 <script src="map.js"></script>
+<script src="page.js"></script>
 <script src="live.js"></script>
 </body>
 </html>

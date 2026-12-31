@@ -21,7 +21,7 @@ async function until(what, test, seconds = 40) {
 
 exports.run = async () => {
   try {
-    const { live, panel, list } = await vscode.extensions.getExtension('nerdcules.imara').activate();
+    const { live, panel, findings, list, log: diagnostics } = await vscode.extensions.getExtension('nerdcules.imara').activate();
     const root = vscode.workspace.workspaceFolders[0].uri.fsPath;
     const office = vscode.workspace.workspaceFolders[1].uri.fsPath;
     const problems = (file) => vscode.languages.getDiagnostics(vscode.Uri.file(path.join(root, file))).filter((d) => d.source === 'Imara');
@@ -83,13 +83,29 @@ exports.run = async () => {
     assert.match(left.getText(), /^def product_slug[^]*untitled"$/);
     assert.match(right.getText(), /^def page_slug[^]*untitled"$/);
     await vscode.commands.executeCommand('workbench.view.extension.imara');
-    await until('the icon at the side opens the list', () => list.view.visible);
-    assert.ok(list.provider.getChildren().some((s) => s.label === 'Repeated code'));
-    const [first] = list.provider.getChildren().find((s) => s.label === 'Repeated code').children[0].children;
-    await vscode.commands.executeCommand(list.provider.getTreeItem(first).command.command, first.at);
-    assert.equal(vscode.window.activeTextEditor.document.fileName, live.locate(first.at.file));
+    await until('the icon at the side opens the findings, and its page starts', () => findings.view?.visible && findings.ready);
+    assert.deepEqual(list.provider.getChildren().filter((r) => r.wrong).map((r) => r.name).includes('legacy'), true);
+    const [first] = live.results.copies[0].functions;
+    await findings.heard({ type: 'open', file: first.file, line: first.line });
+    assert.equal(vscode.window.activeTextEditor.document.fileName, live.locate(first.file));
+    panel.panel.dispose();
+    await findings.heard({ type: 'show', what: { view: 'hangs' } });
+    await until('the findings open the live view at the same kind', () => panel.ready && !panel.wanted);
     assert.deepEqual(wrong, []);
-    log('ok   the page had no errors');
+    assert.deepEqual(diagnostics.lines.filter((l) => /page failed|unexpected|left out/.test(l.text)), []);
+    log('ok   the pages had no errors');
+
+    await vscode.commands.executeCommand('imara.report');
+    const report = vscode.window.activeTextEditor.document.getText();
+    log(report.split('\n').map((l) => `     ${l}`).join('\n'));
+    for (const what of ['copies read', 'hangs checked', 'window read']) assert.ok(report.includes(what), what);
+    // Nothing of the projects: no path, and no name of a project, folder, file or function.
+    const { copies, sites } = live.results;
+    const found = [...copies.flatMap((g) => g.functions), ...sites.map((s) => ({ ...s, name: s.method }))];
+    const names = [root, office, ...live.projects.map((p) => p.name), ...live.targets.map((t) => t.name), ...found.flatMap((x) => [x.name, ...x.name.split('.'), x.file, ...x.file.split('/')])];
+    const words = new Set(report.split(/[^\w./\\:-]+/));
+    assert.deepEqual([...new Set(names)].filter((n) => n.length > 2 && (words.has(n) || (/[/\\]/.test(n) && report.includes(n)))), []);
+    log('ok   the report names nothing from the projects');
   } catch (error) {
     log(`FAIL ${error.stack}`);
     throw error;

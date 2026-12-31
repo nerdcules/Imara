@@ -55,12 +55,24 @@ test('asking during a run gives exactly one more run', async () => {
   await wait(30);
   assert.equal(runs, 2);
 });
+test('an error in the work is heard, and the next run still comes', async () => {
+  let heard = 0, runs = 0;
+  const job = new Job(async () => {
+    if (++runs === 1) throw new Error('no');
+  }, 1, () => heard++);
+  job.ask();
+  await wait(40);
+  job.ask();
+  await wait(40);
+  assert.deepEqual([runs, heard], [2, 1]);
+});
 test('the real program finds the method that can hang', async (t) => {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'imara-shop-'));
   t.after(() => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5 }));
   makeShop(folder);
   const hang = await runImara(findImara(imaraPath(), ''), ['check', path.join(folder, 'Shop.slnx')], options(100));
   assert.deepEqual(hang.notChecked, []);
+  assert.deepEqual(Object.keys(hang.performance.milliseconds), ['load', 'compile', 'judge']);
   assert.deepEqual(hang.sites.map((s) => [s.method, s.verdict]), [['Thumbnails.Resize', 'Unsafe']]);
 });
 test('the real program finds the copy that a change missed', async (t) => {
@@ -73,6 +85,7 @@ test('the real program finds the copy that a change missed', async (t) => {
   const { copies: read, missed } = readable(copies, [{ prefix: '' }], changed);
   assert.deepEqual([...new Set(missed.map((m) => m.missed.name))].sort(), ['invoiceTotal', 'orderTotal']);
   assert.equal(read.length, 3);
+  assert.deepEqual(Object.keys(copies.performance.milliseconds), ['read', 'compare', 'history', 'group']);
   const map = buildMap(read, missed);
   assert.equal(map.rows.find((r) => r.name === 'cartTotal').mark, 'changed');
   assert.equal(map.rows.length, 7);

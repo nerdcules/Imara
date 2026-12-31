@@ -33,13 +33,16 @@ function run(file, args, { seconds, cwd, running }) {
   });
 }
 
-/** Runs imara with --json. Its exit code 1 means "found something"; 2 can still come with results. */
+/** Runs imara with --json, and tells options.heard what came with the result. Its exit code 1 means "found something"; 2 can still come with results. */
 async function runImara(imara, args, options) {
   const { code, stdout, stderr } = await run(imara.file, [...imara.args, ...args, '--json'], options);
   const text = stdout.trim();
+  // What the program said stays with an error, so that its cause can be told apart.
+  const failed = (message) => Object.assign(new Error(message), { output: stderr, exit: code });
   // .NET's own message ends in a link, which says little by itself.
-  if (/must install (or update )?\.NET/.test(stderr)) throw new Error(`Imara needs .NET 10 for this computer (${process.arch}). Install the SDK from https://dotnet.microsoft.com/download/dotnet/10.0 and restart VS Code.`);
-  if (!text.startsWith('{')) throw new Error(stderr.trim().split('\n').at(-1) || `imara ended with code ${code} and no result.`);
+  if (/must install (or update )?\.NET/.test(stderr)) throw failed(`Imara needs .NET 10 for this computer (${process.arch}). Install the SDK from https://dotnet.microsoft.com/download/dotnet/10.0 and restart VS Code.`);
+  if (!text.startsWith('{')) throw failed(stderr.trim().split('\n').at(-1) || `imara ended with code ${code} and no result.`);
+  options.heard?.({ stderr, kb: Math.round(text.length / 1024) });
   return JSON.parse(text);
 }
 
@@ -49,9 +52,11 @@ class Job {
   #running = false;
   #again = false;
   #stopped = false;
-  constructor(work, quietMs) {
+  /** @param {(error: Error) => void} [broken] hears an error that the work did not expect */
+  constructor(work, quietMs, broken) {
     this.work = work;
     this.quietMs = quietMs;
+    this.broken = broken ?? ((error) => { throw error; });
   }
 
   ask(now = false) {
@@ -68,6 +73,8 @@ class Job {
     this.#running = true;
     try {
       await this.work();
+    } catch (error) {
+      this.broken(error);
     } finally {
       this.#running = false;
       if (this.#again) {

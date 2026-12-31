@@ -7,7 +7,7 @@ internal sealed record ReadFolder(string Folder, int Files, int Functions, strin
 
 /// <summary>What the copies in one or more repositories show.</summary>
 /// <param name="Since">Set when only the changes since a commit were looked at.</param>
-internal sealed record CopiesResult(IReadOnlyList<MissedChange> Missed, IReadOnlyList<CopyGroup> Groups, IReadOnlyList<ReadFolder> Folders, string? Since = null)
+internal sealed record CopiesResult(IReadOnlyList<MissedChange> Missed, IReadOnlyList<CopyGroup> Groups, IReadOnlyList<ReadFolder> Folders, string? Since = null, Stopwatches? Times = null)
 {
     public int Files => Folders.Sum(f => f.Files);
 
@@ -57,6 +57,7 @@ internal static class CopiesCommand
     /// <summary>Copies are looked for across all the folders: a function may have been copied from one repository to another.</summary>
     internal static CopiesResult Check(IReadOnlyList<string> folders, string? since = null)
     {
+        var times = new Stopwatches();
         var read = new List<ReadFolder>();
         var functions = new List<Function>();
         var histories = new List<(GitHistory History, IReadOnlyList<FileChange>? Changes, int Repository)>();
@@ -93,7 +94,9 @@ internal static class CopiesCommand
                 read.Add(new ReadFolder(folder, files.Count, functions.Count - before, hasCommit ? null : $"it has no commit {since}, so its changes were not looked at"));
             }
 
+            times.Done("read");
             var pairs = CopyFinder.Find(functions);
+            times.Done("compare");
             var missed = new List<MissedChange>();
             var edits = new Dictionary<Function, HashSet<string>>();
             foreach (var (history, changes, repository) in histories)
@@ -106,7 +109,10 @@ internal static class CopiesCommand
                 }
             }
 
-            return new CopiesResult(missed, since is null ? CopyGroups.Find(pairs, edits) : [], read, since);
+            times.Done("history");
+            var groups = since is null ? CopyGroups.Find(pairs, edits) : [];
+            times.Done("group");
+            return new CopiesResult(missed, groups, read, since, times);
         }
         finally
         {
@@ -245,6 +251,7 @@ internal static class CopiesCommand
         result.Files,
         result.Functions,
         result.Folders,
+        Performance = result.Times?.ToJson(),
     }, Json);
 
     private static object Place(Function function) => new { File = function.File.Path, Folder = function.File.Repository, function.Line, function.LastLine, function.Name };

@@ -1,0 +1,38 @@
+:root {
+  --ink: var(--vscode-foreground, #ccc);
+  --soft: var(--vscode-descriptionForeground, #9d9d9d);
+  --bg: var(--vscode-editor-background, #1f1f1f);
+  --rule: var(--vscode-panel-border, #80808059);
+  --hover: var(--vscode-list-hoverBackground, #80808026);
+  --edge: var(--vscode-input-border, var(--vscode-widget-border, #80808073));
+  --focus: var(--vscode-focusBorder, #0078d4);
+  --arch: var(--vscode-charts-blue, #3794ff);
+  --missed: var(--vscode-charts-orange, #d18616);
+  --bad: var(--vscode-charts-red, #f14c4c);
+  --good: var(--vscode-charts-green, #89d185);
+  --row: 26px;
+}
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+h1, h2, p, dl, dd, ol { margin: 0; padding: 0; }
+.soft { color: var(--soft); }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; text-align: left; }
+button:focus-visible { outline: 1px solid var(--focus); outline-offset: -1px; }
+.quiet { color: var(--vscode-textLink-foreground, #4daafc); padding: 6px 0; }
+.quiet:hover { text-decoration: underline; }
+.views button:hover, .chips button:hover { background: var(--hover); }
+.views button[aria-pressed=true], .chips button[aria-pressed=true] { background: var(--vscode-button-background, #0078d4); color: var(--vscode-button-foreground, #fff); }
+select, input { font: inherit; color: var(--vscode-input-foreground, var(--ink)); background: var(--vscode-input-background, #313131); border: 1px solid var(--edge); border-radius: 3px; padding: 4px 8px; }
+select { margin-left: 4px; max-width: 220px; }
+select:focus-visible, input:focus-visible { outline: 1px solid var(--focus); outline-offset: -1px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.chips button { border: 1px solid var(--edge); border-radius: 12px; padding: 1px 11px; }
+.fn { display: flex; align-items: baseline; gap: 10px; }
+.fn > button:first-child { flex: 1; padding: 3px 8px; margin-left: -8px; border-radius: 3px; overflow-wrap: anywhere; }
+.fn > button:first-child:hover { background: var(--hover); }
+.fn span { color: var(--soft); }
+.advice { color: var(--ink); margin: 6px 0 0; padding-left: 10px; border-left: 3px solid var(--vscode-charts-blue, #3794ff); }
+.compare { color: var(--vscode-textLink-foreground, #4daafc); white-space: nowrap; }
+.compare:hover { text-decoration: underline; }
+.Unsafe { --tone: var(--bad); } .Safe { --tone: var(--good); } .NotJudged { --tone: var(--soft); }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

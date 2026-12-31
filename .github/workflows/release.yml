@@ -19,8 +19,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, code: linux-x64 }
-          - { os: ubuntu-24.04-arm, code: linux-arm64 }
+          # Native code runs only where the C library is at least as new as here, so not the newest Ubuntu.
+          - { os: ubuntu-22.04, code: linux-x64 }
+          - { os: ubuntu-22.04-arm, code: linux-arm64 }
           - { os: windows-latest, code: win32-x64-archive }
           - { os: windows-11-arm, code: win32-arm64-archive }
           - { os: macos-latest, code: darwin-arm64 }

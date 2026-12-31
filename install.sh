@@ -23,7 +23,8 @@ main() {
   get "$program"
   tar -xzf "$work/$program" -C "$work"
   if [ -e "$home/bin" ]; then
-    [ -f "$home/bin/imara.dll" ] || { echo "$home/bin holds something other than Imara, so it was left alone." >&2; exit 1; }
+    # Up to 0.1.3 the program was imara.dll.
+    [ -f "$home/bin/imara-check.dll" ] || [ -f "$home/bin/imara.dll" ] || { echo "$home/bin holds something other than Imara, so it was left alone." >&2; exit 1; }
     rm -rf "${home:?}/bin"
   fi
   mkdir -p "$home"
@@ -42,8 +43,8 @@ main() {
   fi
 
   command -v git >/dev/null || echo "Imara needs git: https://git-scm.com" >&2
-  if ! { command -v dotnet >/dev/null && dotnet --list-runtimes | grep -q '^Microsoft\.NETCore\.App 10\.'; }; then
-    echo "Imara needs .NET 10. Install the SDK: https://dotnet.microsoft.com/download/dotnet/10.0" >&2
+  if ! { command -v dotnet >/dev/null && dotnet --list-runtimes | grep -q '^Microsoft\.NETCore\.App [1-9][0-9]\.'; }; then
+    echo "Finding repeated code works now. To find C# methods that can hang, also install the .NET SDK, 10 or newer: https://dotnet.microsoft.com/download"
   fi
 }
 

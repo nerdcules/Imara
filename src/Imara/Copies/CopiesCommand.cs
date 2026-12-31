@@ -1,5 +1,3 @@
-using System.Text.Json;
-
 namespace Imara.Copies;
 
 /// <summary>One of the folders that were given. <see cref="Error"/> says why it, or the changes in it, could not be read.</summary>
@@ -27,7 +25,6 @@ internal sealed record CopiesResult(IReadOnlyList<MissedChange> Missed, IReadOnl
 internal static class CopiesCommand
 {
     private const int MostGroups = 15;
-    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
     /// <returns>
     /// 1 only when changes since a commit may have missed a copy: their author can tell. What the history shows is
@@ -252,23 +249,5 @@ internal static class CopiesCommand
         }
     }
 
-    internal static string ToJson(CopiesResult result) => JsonSerializer.Serialize(new
-    {
-        Missed = result.Missed.Select(m => new
-        {
-            WorthALook = result.IsWorthALook(m),
-            Commit = m.Commit.Id, m.Commit.Date, m.Commit.Subject,
-            Changed = Place(m.Changed), Missed = Place(m.Missed),
-            Shared = Math.Round(m.Shared, 2),
-            Edits = m.Edits.Select(e => new { e.ChangedLine, e.MissedLine, e.Old, e.New }),
-        }),
-        Copies = result.Groups.Select(g => new { g.Repeated, g.ExtraLines, Alike = Math.Floor(g.Alike * 100) / 100, g.Advice, Functions = g.Functions.Select(Place) }),
-        result.Files,
-        result.Functions,
-        result.Folders,
-        result.Languages,
-        Performance = result.Times?.ToJson(),
-    }, Json);
-
-    private static object Place(Function function) => new { File = function.File.Path, Folder = function.File.Repository, function.Line, function.LastLine, function.Name };
+    internal static string ToJson(CopiesResult result) => CopiesJson.From(result);
 }

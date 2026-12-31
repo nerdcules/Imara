@@ -14,7 +14,7 @@ Use it in a terminal, in [VS Code](vscode), or let [Claude Code](plugin) use it 
 
 ## Install
 
-First install [git](https://git-scm.com) and the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), if you don't have them. Then open a terminal and paste one line.
+You need [git](https://git-scm.com). To find C# methods that can hang, you also need the [.NET SDK](https://dotnet.microsoft.com/download), 10 or newer; repeated code and missed copies work without it. Then open a terminal and paste one line.
 
 **Windows**, in PowerShell:
 
@@ -195,7 +195,7 @@ If something goes wrong:
 | Double-clicking the `.vsix` opens Visual Studio, or shows an error | That is another program. Install it from inside VS Code, as in step 3. |
 | `code` is not recognized, or not found | Use step 3, which does not need that command. |
 | The file is not found | `code --install-extension` needs the full path of the file, such as `$HOME\Downloads\imara-vscode-win-x64.vsix`. |
-| The live view says that .NET is missing, or shows a link that starts with `https://aka.ms/dotnet` | Install the .NET 10 SDK and restart VS Code. On an ARM computer, take the Arm64 version. |
+| The live view says that .NET is missing, or shows a link that starts with `https://aka.ms/dotnet` | Only the check for methods that can hang needs it. Install the .NET SDK, 10 or newer, and restart VS Code. On an ARM computer, take the Arm64 version. |
 | Nothing happens in VS Code | Open a folder that is a git repository, and trust it when VS Code asks. |
 | Windows or macOS warns about the file | The files are not signed. `SHA256SUMS` on the releases page has their checksums. |
 
@@ -206,7 +206,9 @@ dotnet build Imara.slnx
 dotnet test --solution Imara.slnx --no-build
 ```
 
-To make and test the packages for your own system, run `npm run package` and then `npm run test:packages` in `vscode`. The second opens a VS Code window with a throwaway profile. Pushing a tag such as `v0.1.0` builds and publishes a release.
+The program is in two parts. `imara` (`src/Imara`) finds repeated code and is published as native code, so that it starts fast and needs no .NET. It starts `imara-check` (`src/Imara.Check`) for `check` and `methods`, which use Roslyn and need .NET.
+
+To make and test the packages for your own system, you need the [tools that .NET's native code needs](https://learn.microsoft.com/dotnet/core/deploying/native-aot/#prerequisites). Run `npm run package` and then `npm run test:packages` in `vscode`. The second opens a VS Code window with a throwaway profile. Pushing a tag such as `v0.1.0` builds and publishes a release.
 
 ## Licence
 

@@ -1,22 +1,32 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <!-- The program people run. It does "imara copies" itself and is published as native code, so that needs no .NET and starts at once. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <AssemblyName>imara</AssemblyName>
+    <PublishAot>true</PublishAot>
+    <SelfContained Condition="'$(_IsPublishing)' == 'true'">true</SelfContained>
+    <OptimizationPreference>Speed</OptimizationPreference>
+    <!-- Nothing here depends on a language or region, and a Linux computer without .NET may not have ICU. -->
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="CodeGraph.Processes" Version="0.1.0" />
-    <PackageReference Include="CodeGraph.Workspaces" Version="0.1.0" />
     <PackageReference Include="TreeSitter.DotNet" Version="1.3.0" />
-    <!-- MSBuild itself comes from the installed SDK; the package copy must not ship at runtime (MSBL001). -->
-    <PackageReference Include="Microsoft.Build.Framework" Version="17.11.48" ExcludeAssets="runtime" PrivateAssets="all" />
-  </ItemGroup>
-  <ItemGroup>
-    <!-- A file beside the program, not inside it, so that it can be changed without a build. -->
-    <Content Include="methods.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Only so that it is built first: see BringImaraCheck. -->
+    <ProjectReference Include="../Imara.Check/Imara.Check.csproj" ReferenceOutputAssembly="false" Condition="'$(_IsPublishing)' != 'true'" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="../../LICENSE;../../THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="Never" CopyToPublishDirectory="PreserveNewest" Link="%(Filename)%(Extension)" />
+    <InternalsVisibleTo Include="Imara.Tests" />
   </ItemGroup>
+  <!-- A build leaves imara-check beside imara, as a package does. -->
+  <Target Name="BringImaraCheck" AfterTargets="Build" Condition="'$(_IsPublishing)' != 'true'">
+    <ItemGroup>
+      <_CheckFile Include="../Imara.Check/bin/$(Configuration)/$(TargetFramework)/**" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_CheckFile)" DestinationFiles="@(_CheckFile->'$(OutDir)%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
   <!-- The parser package brings 27 languages. Publish the ones SourceFile reads: smaller, and each parser has its own licence. -->
   <Target Name="LeaveOutOtherParsers" AfterTargets="ComputeResolvedFilesToPublishList">
     <ItemGroup>
@@ -25,7 +35,4 @@
       <ResolvedFileToPublish Remove="@(_Parser)" />
     </ItemGroup>
   </Target>
-  <ItemGroup>
-    <InternalsVisibleTo Include="Imara.Tests" />
-  </ItemGroup>
 </Project>

@@ -8,5 +8,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Imara/Imara.csproj" />
+    <ProjectReference Include="../../src/Imara.Check/Imara.Check.csproj" />
   </ItemGroup>
 </Project>

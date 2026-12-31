@@ -42,7 +42,7 @@ jobs:
         working-directory: vscode
 
       - name: Check Imara for programs that can hang
-        run: dotnet run --no-build --project src/Imara -- check Imara.slnx --include-tests
+        run: dotnet run --no-build --project src/Imara.Check -- check Imara.slnx --include-tests
 
       - name: List Imara's repeated functions
         run: dotnet run --no-build --project src/Imara -- copies .

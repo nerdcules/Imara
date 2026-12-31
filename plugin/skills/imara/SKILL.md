@@ -68,7 +68,7 @@ Start with the lines marked WARN, then `causes=` on the other lines. A cause can
 
 | Cause | What to do |
 |---|---|
-| `needs-dotnet-10` | Install the .NET 10 SDK, then restart VS Code. |
+| `needs-dotnet-10` | Only the hang check needs it. Install the .NET SDK, 10 or newer, then restart VS Code. |
 | `net-framework-pack-missing` | Matters only if `notChecked` is above 0: install the .NET Framework Developer Pack for the version that the project targets. |
 | `packages-missing`, `not-restored` | Restore the packages: `dotnet restore`, or for a project with `packages.config` Restore NuGet Packages in Visual Studio. |
 | `import-missing`, `sdk-missing` | The project needs build files that are not on this computer, often a Visual Studio workload or the SDK that `global.json` names. Check with a normal build. |

@@ -57,7 +57,7 @@ async function runImara(imara, args, options) {
   // What the program said stays with an error, so that its cause can be told apart.
   const failed = (message) => Object.assign(new Error(message), { output: stderr, exit: code });
   // .NET's own message ends in a link, which says little by itself.
-  if (/must install (or update )?\.NET/.test(stderr)) throw failed(`Imara needs .NET 10 for this computer (${process.arch}). Install the SDK from https://dotnet.microsoft.com/download/dotnet/10.0 and restart VS Code.`);
+  if (/must install (or update )?\.NET/.test(stderr)) throw failed(`The check for methods that can hang needs .NET 10 or newer for this computer (${process.arch}). Install the SDK from https://dotnet.microsoft.com/download and restart VS Code.`);
   if (!text.startsWith('{')) throw failed(stderr.trim().split('\n').at(-1) || `imara ended with code ${code} and no result.`);
   options.heard?.({ stderr, kb: Math.round(text.length / 1024) });
   return JSON.parse(text);

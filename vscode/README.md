@@ -35,7 +35,7 @@ Filter by language, project, file or function, or show only missed copies, repea
 
 ## Install
 
-You need git and the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). Then paste one line in a terminal.
+You need git and, only to find C# methods that can hang, the [.NET SDK](https://dotnet.microsoft.com/download), 10 or newer. Then paste one line in a terminal.
 
 Windows, in PowerShell:
 

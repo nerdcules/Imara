@@ -350,7 +350,7 @@ public sealed class ProcessRuleTests
         }
 
         var result = CommandRunner.Run("dotnet",
-            [Path.Combine(AppContext.BaseDirectory, "imara.dll"), "check", Path.Combine(root.FullName, "src", "Imara", "Imara.csproj")], TimeSpan.FromMinutes(2));
+            [Path.Combine(AppContext.BaseDirectory, "imara-check.dll"), "check", Path.Combine(root.FullName, "src", "Imara", "Imara.csproj")], TimeSpan.FromMinutes(2));
 
         Assert.NotNull(result);
         Assert.True(result.Succeeded, result.Output + result.Error);

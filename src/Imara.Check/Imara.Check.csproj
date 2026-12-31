@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- "imara check" and "imara methods". Roslyn and MSBuild load code while they run, so this part needs .NET; "imara" starts it. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>imara-check</AssemblyName>
+    <RootNamespace>Imara</RootNamespace>
+    <!-- A computer may have only a newer .NET. -->
+    <RollForward>Major</RollForward>
+    <!-- Compiled before it ships: about a quarter less waiting. A published build is always for one kind of computer. -->
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <!-- Roslyn's own messages in thirteen more languages; Imara's are in English. -->
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="CodeGraph.Processes" Version="0.1.0" />
+    <PackageReference Include="CodeGraph.Workspaces" Version="0.1.0" />
+    <!-- MSBuild itself comes from the installed SDK; the package copy must not ship at runtime (MSBL001). -->
+    <PackageReference Include="Microsoft.Build.Framework" Version="17.11.48" ExcludeAssets="runtime" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../Imara/Stopwatches.cs;../Imara/Usage.cs" LinkBase="Shared" />
+    <!-- A file beside the program, not inside it, so that it can be changed without a build. -->
+    <Content Include="methods.json" CopyToOutputDirectory="PreserveNewest" />
+    <InternalsVisibleTo Include="Imara.Tests" />
+  </ItemGroup>
+</Project>

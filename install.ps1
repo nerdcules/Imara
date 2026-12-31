@@ -32,7 +32,8 @@
         $bin = Join-Path $folder 'bin'
         New-Item -ItemType Directory -Force $folder | Out-Null
         if (Test-Path $bin) {
-            if (-not (Test-Path "$bin\imara.dll")) { throw "$bin holds something other than Imara, so it was left alone." }
+            # Up to 0.1.3 the program was imara.dll.
+            if (-not ((Test-Path "$bin\imara-check.dll") -or (Test-Path "$bin\imara.dll"))) { throw "$bin holds something other than Imara, so it was left alone." }
             Remove-Item -Recurse -Force $bin
         }
         Move-Item "$work\new\imara-win-$cpu" $bin
@@ -55,7 +56,7 @@
 
         if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Write-Warning 'Imara needs git: https://git-scm.com' }
         $runtimes = if (Get-Command dotnet -ErrorAction SilentlyContinue) { dotnet --list-runtimes } else { @() }
-        if (-not ($runtimes -match '^Microsoft\.NETCore\.App 10\.')) { Write-Warning 'Imara needs .NET 10. Install the SDK: https://dotnet.microsoft.com/download/dotnet/10.0' }
+        if (-not ($runtimes -match '^Microsoft\.NETCore\.App [1-9]\d\.')) { Write-Host 'Finding repeated code works now. To find C# methods that can hang, also install the .NET SDK, 10 or newer: https://dotnet.microsoft.com/download' }
     }
     finally {
         Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue

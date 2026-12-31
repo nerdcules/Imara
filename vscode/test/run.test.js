@@ -30,6 +30,18 @@ test('a missing .NET is explained', async () => {
     await assert.rejects(runImara(node(`console.error("${text}\\n\\nhttps://aka.ms/dotnet-core-applaunch"); process.exitCode = 131`), [], options()), /needs \.NET 10/);
   }
 });
+test('stopping imara also stops the check that it started', async () => {
+  const folder = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'imara-')), 'shop');
+  makeShop(folder);
+  const running = new Set();
+  const check = run(imaraPath(), ['check', path.join(folder, 'Shop.slnx')], { seconds: 60, cwd: os.tmpdir(), running, progress: () => {} });
+  // The output stays open for as long as the check runs, so this ends only when both have.
+  const started = Date.now();
+  await wait(700);
+  for (const child of running) child.kill('SIGKILL');
+  await check.catch(() => {});
+  assert.ok(Date.now() - started < 2500, `${Date.now() - started} ms`);
+});
 test('a missing program is named, and a relative path refused', () => {
   assert.throws(() => findImara('', os.tmpdir()), /no imara program inside/);
   assert.throws(() => findImara(path.join(os.tmpdir(), 'nope'), ''), /does not exist/);

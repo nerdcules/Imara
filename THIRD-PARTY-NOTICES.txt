@@ -1,5 +1,6 @@
 Imara is under the MIT licence: see LICENSE.
 Its packages contain the libraries below, each under its own licence. A line "Packages:" names the NuGet packages that a part covers.
+The program imara also contains .NET itself, whose own list of libraries is in DOTNET-THIRD-PARTY-NOTICES.txt.
 
 
 ==============================================================================
@@ -1573,7 +1574,7 @@ SOFTWARE.
 
 ==============================================================================
 .NET libraries, https://github.com/dotnet/runtime
-Packages: Microsoft.Extensions.DependencyInjection, Microsoft.Extensions.DependencyInjection.Abstractions, Microsoft.Extensions.Logging, Microsoft.Extensions.Logging.Abstractions, Microsoft.Extensions.Options, Microsoft.Extensions.Primitives, System.Composition, System.Composition.AttributedModel, System.Composition.Convention, System.Composition.Hosting, System.Composition.Runtime, System.Composition.TypedParts
+Packages: Microsoft.DotNet.ILCompiler, Microsoft.NET.ILLink.Tasks, Microsoft.Extensions.DependencyInjection, Microsoft.Extensions.DependencyInjection.Abstractions, Microsoft.Extensions.Logging, Microsoft.Extensions.Logging.Abstractions, Microsoft.Extensions.Options, Microsoft.Extensions.Primitives, System.Composition, System.Composition.AttributedModel, System.Composition.Convention, System.Composition.Hosting, System.Composition.Runtime, System.Composition.TypedParts
 ==============================================================================
 
 The MIT License (MIT)

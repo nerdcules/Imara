@@ -29,9 +29,12 @@ internal sealed class Stopwatches
 
     private static readonly bool IsHeard = Environment.GetEnvironmentVariable("IMARA_PROGRESS") == "1";
 
-    public object ToJson()
+    public Performance ToJson()
     {
         using var self = Process.GetCurrentProcess();
-        return new { Milliseconds = _parts, PeakMemoryMb = self.PeakWorkingSet64 / (1024 * 1024) };
+        return new(_parts, self.PeakWorkingSet64 / (1024 * 1024));
     }
 }
+
+/// <summary>What <see cref="Stopwatches"/> measured, as it stands in the JSON output.</summary>
+internal sealed record Performance(IReadOnlyDictionary<string, long> Milliseconds, long PeakMemoryMb);

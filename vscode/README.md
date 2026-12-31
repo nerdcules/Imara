@@ -14,15 +14,13 @@ Run **Imara: Open Live View**, or click *Imara* in the status bar. The view upda
 
 ## Install
 
-There is no Marketplace version yet. Build it on your own computer, with the .NET 10 SDK and Node.js 22 or later:
+There is no Marketplace version yet. Download the `.vsix` file for your system from the [releases page](https://github.com/nerdcules/Imara/releases), then run this with the name of your file:
 
 ```bash
-cd vscode
-npm run package
-code --install-extension imara-*.vsix
+code --install-extension imara-vscode-win-x64.vsix
 ```
 
-In PowerShell, write the file's full name in the last line.
+Or choose **Extensions: Install from VSIX...** in VS Code. The `imara` program is inside. You need git and the .NET 10 runtime, and for the C# hang check the .NET 10 SDK.
 
 ## Settings
 

@@ -4,10 +4,35 @@
 
 Imara finds places where code does the same job in several ways and some of them are wrong. *Imara* is Swahili for strong, firm and stable.
 
+## Install
+
+Imara needs git and the [.NET 10 runtime](https://dotnet.microsoft.com/download/dotnet/10.0). `imara check` needs the .NET 10 SDK.
+
+Download the file for your system from the [releases page](https://github.com/nerdcules/Imara/releases) and unpack it. Or, on a Mac with an Apple chip or on Linux:
+
+```bash
+# linux-x64, linux-arm64 or macos-arm64
+curl -fsSL https://github.com/nerdcules/Imara/releases/download/v0.1.0/imara-macos-arm64.tar.gz | tar -xz
+./imara-macos-arm64/imara --version
+```
+
+In PowerShell on Windows:
+
+```powershell
+# win-x64 or win-arm64
+curl.exe -fsSLO https://github.com/nerdcules/Imara/releases/download/v0.1.0/imara-win-x64.zip
+tar -xf imara-win-x64.zip
+.\imara-win-x64\imara --version
+```
+
+Add the folder to your `PATH` to run it as `imara`, as below. From a clone, write `dotnet run --project src/Imara --` instead of `imara`. The [VS Code extension](vscode) has the program inside.
+
+The files are not signed, so Windows or macOS may warn you about one that you downloaded in a browser. `SHA256SUMS` on the same page has their checksums.
+
 ## Code that exists more than once
 
 ```bash
-dotnet run --project src/Imara -- copies path/to/app
+imara copies path/to/app
 ```
 
 This lists functions that are nearly the same, and how many commits had to edit more than one of them. It then lists changes in the Git history that reached only one of two similar functions. It reads TypeScript, JavaScript, C# and Python, and needs no build and no installed packages.
@@ -15,7 +40,7 @@ This lists functions that are nearly the same, and how many commits had to edit 
 To check your own work before you commit it, or an agent's:
 
 ```bash
-dotnet run --project src/Imara -- copies path/to/app --changed
+imara copies path/to/app --changed
 ```
 
 | Option | Meaning |
@@ -33,7 +58,7 @@ The list of copies is dependable. The changes from history are not: on 40 apps i
 This check looks at C# methods that run another program and capture its output, or that download something as a stream. It reports the ones that can hang, and names a method in the same codebase that already does it safely.
 
 ```bash
-dotnet run --project src/Imara -- check path/to/App.slnx
+imara check path/to/App.slnx
 ```
 
 | Option | Meaning |
@@ -65,8 +90,8 @@ What Imara knows about methods that run programs or download is in `methods.json
 To see what it knows, and which process methods in your code it does not know yet, most used first:
 
 ```bash
-dotnet run --project src/Imara -- methods
-dotnet run --project src/Imara -- methods path/to/App.slnx
+imara methods
+imara methods path/to/App.slnx
 ```
 
 To add your own, put a file called `imara.methods.json` next to the solution:
@@ -129,6 +154,8 @@ dotnet build Imara.slnx
 dotnet test --solution Imara.slnx --no-build
 ```
 
+To make and test the packages for your own system, run `npm run package` and then `npm run test:packages` in `vscode`. The second opens a VS Code window with a throwaway profile. Pushing a tag such as `v0.1.0` builds and publishes a release.
+
 ## Licence
 
-MIT: see `LICENSE`.
+MIT: see `LICENSE`. The packages also contain libraries by others, listed with their licences in `THIRD-PARTY-NOTICES.txt`.

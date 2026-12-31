@@ -1,0 +1,10 @@
+{
+  "name": "imara",
+  "version": "0.1.0",
+  "description": "A skill that finds copies a change missed, functions that exist more than once, and C# methods that can hang.",
+  "author": { "name": "Alan Seunarayan", "url": "https://github.com/nerdcules" },
+  "homepage": "https://github.com/nerdcules/Imara",
+  "repository": "https://github.com/nerdcules/Imara",
+  "license": "MIT",
+  "keywords": ["duplicate-code", "csharp", "typescript", "python", "hang"]
+}

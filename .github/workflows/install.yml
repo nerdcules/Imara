@@ -1,0 +1,45 @@
+# Runs the installers against the published release, on clean computers without VS Code.
+name: Install
+
+on:
+  push:
+    branches: [main]
+    paths: [install.sh, install.ps1, .github/workflows/install.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest, windows-11-arm]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Install, then update
+        if: runner.os != 'Windows'
+        run: |
+          sh < install.sh
+          sh < install.sh
+          ~/.imara/bin/imara --version
+          ~/.imara/bin/imara copies .
+
+      - name: Install, then update (Windows PowerShell)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          Get-Content -Raw install.ps1 | Invoke-Expression
+          Get-Content -Raw install.ps1 | Invoke-Expression
+          & "$HOME\.imara\bin\imara.exe" --version
+          & "$HOME\.imara\bin\imara.exe" copies .
+          exit $LASTEXITCODE

@@ -1,5 +1,9 @@
 # Changes
 
+## Next
+
+- The live view says plainly when .NET 10 is missing.
+
 ## 0.1.0
 
 The first release. Imara is young, so this is a pre-release.

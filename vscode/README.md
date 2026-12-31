@@ -14,13 +14,23 @@ Run **Imara: Open Live View**, or click *Imara* in the status bar. The view upda
 
 ## Install
 
-There is no Marketplace version yet. Download the `.vsix` file for your system from the [releases page](https://github.com/nerdcules/Imara/releases), then run this with the name of your file:
+You need git and the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). Then paste one line in a terminal.
 
-```bash
-code --install-extension imara-vscode-win-x64.vsix
+Windows, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/nerdcules/Imara/main/install.ps1 | iex
 ```
 
-Or choose **Extensions: Install from VSIX...** in VS Code. The `imara` program is inside. You need git and the .NET 10 runtime, and for the C# hang check the .NET 10 SDK.
+Linux, or a Mac with an Apple chip:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/nerdcules/Imara/main/install.sh | sh
+```
+
+Open a project, press `Ctrl+Shift+P` (`Cmd+Shift+P` on a Mac) and choose **Imara: Open Live View**.
+
+With a `.vsix` file from the [releases page](https://github.com/nerdcules/Imara/releases): press `Ctrl+Shift+P`, choose **Extensions: Install from VSIX...** and pick the file. More help: [Installing by hand](https://github.com/nerdcules/Imara#installing-by-hand).
 
 ## Settings
 

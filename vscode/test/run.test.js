@@ -24,6 +24,11 @@ test('results come through with exit code 1 and 2', async () => {
 test('without a result, the error is what the program said', async () => {
   await assert.rejects(runImara(node('console.error("no commit"); process.exitCode = 2'), [], options()), /^Error: no commit$/);
 });
+test('a missing .NET is explained', async () => {
+  for (const text of ['You must install or update .NET to run this application.', 'You must install .NET to run this application.']) {
+    await assert.rejects(runImara(node(`console.error("${text}\\n\\nhttps://aka.ms/dotnet-core-applaunch"); process.exitCode = 131`), [], options()), /needs \.NET 10/);
+  }
+});
 test('a missing program is named, and a relative path refused', () => {
   assert.throws(() => findImara('', os.tmpdir()), /no imara program inside/);
   assert.throws(() => findImara(path.join(os.tmpdir(), 'nope'), ''), /does not exist/);

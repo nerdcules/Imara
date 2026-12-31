@@ -1,0 +1,12 @@
+{
+  "name": "imara",
+  "owner": { "name": "nerdcules", "url": "https://github.com/nerdcules" },
+  "description": "Imara: keep AI-written code from repeating itself, and find C# that can hang.",
+  "plugins": [
+    {
+      "name": "imara",
+      "source": "./plugin",
+      "description": "A skill that finds copies a change missed, functions that exist more than once, and C# methods that can hang."
+    }
+  ]
+}

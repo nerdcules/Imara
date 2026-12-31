@@ -43,6 +43,9 @@ jobs:
           version=$(node -p "require('./vscode/package.json').version")
           grep -q "<Version>$version</Version>" Directory.Build.props
           grep -q "^## $version" CHANGELOG.md
+          grep -q "^    \$version = '$version'" install.ps1
+          grep -q "^  version=$version$" install.sh
+          grep -q "\"version\": \"$version\"" plugin/.claude-plugin/plugin.json
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then [[ "$GITHUB_REF_NAME" == "v$version" ]]; fi
 
       - name: Test

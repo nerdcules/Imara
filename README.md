@@ -6,28 +6,39 @@ Imara finds places where code does the same job in several ways and some of them
 
 ## Install
 
-Imara needs git and the [.NET 10 runtime](https://dotnet.microsoft.com/download/dotnet/10.0). `imara check` needs the .NET 10 SDK.
+First install [git](https://git-scm.com) and the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), if you don't have them. Then open a terminal and paste one line.
 
-Download the file for your system from the [releases page](https://github.com/nerdcules/Imara/releases) and unpack it. Or, on a Mac with an Apple chip or on Linux:
-
-```bash
-# linux-x64, linux-arm64 or macos-arm64
-curl -fsSL https://github.com/nerdcules/Imara/releases/download/v0.1.0/imara-macos-arm64.tar.gz | tar -xz
-./imara-macos-arm64/imara --version
-```
-
-In PowerShell on Windows:
+**Windows**, in PowerShell:
 
 ```powershell
-# win-x64 or win-arm64
-curl.exe -fsSLO https://github.com/nerdcules/Imara/releases/download/v0.1.0/imara-win-x64.zip
-tar -xf imara-win-x64.zip
-.\imara-win-x64\imara --version
+irm https://raw.githubusercontent.com/nerdcules/Imara/main/install.ps1 | iex
 ```
 
-Add the folder to your `PATH` to run it as `imara`, as below. From a clone, write `dotnet run --project src/Imara --` instead of `imara`. The [VS Code extension](vscode) has the program inside.
+**Linux, or a Mac with an Apple chip:**
 
-The files are not signed, so Windows or macOS may warn you about one that you downloaded in a browser. `SHA256SUMS` on the same page has their checksums.
+```bash
+curl -fsSL https://raw.githubusercontent.com/nerdcules/Imara/main/install.sh | sh
+```
+
+This picks the right files for your computer, checks them, and installs:
+
+- the `imara` program, in the folder `.imara/bin` in your home folder;
+- the [VS Code extension](vscode), if you have VS Code. To see it, open a project, press `Ctrl+Shift+P` (`Cmd+Shift+P` on a Mac) and choose **Imara: Open Live View**.
+
+Run the same line again to update. You can read the scripts first: [install.ps1](install.ps1), [install.sh](install.sh). To install by hand, or if something goes wrong, see [Installing by hand](#installing-by-hand).
+
+The examples below write `imara`. For that to work, add the folder to your `PATH`, or write the full path: `~/.imara/bin/imara`.
+
+### For Claude Code
+
+A skill lets Claude Code use Imara by itself: after it changes a function, it looks for copies that still have the old code. It needs the program from above. In Claude Code, type these two lines, one at a time:
+
+```
+/plugin marketplace add nerdcules/Imara
+/plugin install imara@imara
+```
+
+The skill is one file: [SKILL.md](plugin/skills/imara/SKILL.md).
 
 ## Code that exists more than once
 
@@ -146,6 +157,33 @@ Imara does not need CodeGraph installed. It bundles two small libraries from it,
 dotnet pack src/CodeGraph.Processes -c Release -p:Version=0.1.1 -o <imara>/packages
 dotnet pack src/CodeGraph.Workspaces -c Release -p:Version=0.1.1 -o <imara>/packages
 ```
+
+## Installing by hand
+
+1. Find your system. On Windows: **Settings > System > About > System type**. "ARM-based processor" means `arm64`, anything else `x64`.
+2. Download the file from the [releases page](https://github.com/nerdcules/Imara/releases), under **Assets**:
+
+   | System | VS Code extension | Program |
+   |---|---|---|
+   | Windows, x64 | `imara-vscode-win-x64.vsix` | `imara-win-x64.zip` |
+   | Windows, ARM | `imara-vscode-win-arm64.vsix` | `imara-win-arm64.zip` |
+   | Linux, x64 | `imara-vscode-linux-x64.vsix` | `imara-linux-x64.tar.gz` |
+   | Linux, ARM | `imara-vscode-linux-arm64.vsix` | `imara-linux-arm64.tar.gz` |
+   | Mac with an Apple chip | `imara-vscode-macos-arm64.vsix` | `imara-macos-arm64.tar.gz` |
+
+3. **The extension:** in VS Code, press `Ctrl+Shift+P` (`Cmd+Shift+P` on a Mac), type `vsix`, choose **Extensions: Install from VSIX...**, and pick the file you downloaded. Double-clicking the file does not install it. The extension has the program inside.
+4. **The program:** unpack the file and run `imara` from the folder inside.
+
+If something goes wrong:
+
+| What you see | What to do |
+|---|---|
+| Double-clicking the `.vsix` opens Visual Studio, or shows an error | That is another program. Install it from inside VS Code, as in step 3. |
+| `code` is not recognized, or not found | Use step 3, which does not need that command. |
+| The file is not found | `code --install-extension` needs the full path of the file, such as `$HOME\Downloads\imara-vscode-win-x64.vsix`. |
+| The live view says that .NET is missing, or shows a link that starts with `https://aka.ms/dotnet` | Install the .NET 10 SDK and restart VS Code. On an ARM computer, take the Arm64 version. |
+| Nothing happens in VS Code | Open a folder that is a git repository, and trust it when VS Code asks. |
+| Windows or macOS warns about the file | The files are not signed. `SHA256SUMS` on the releases page has their checksums. |
 
 ## Tests
 

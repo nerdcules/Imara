@@ -37,6 +37,8 @@ function run(file, args, { seconds, cwd, running }) {
 async function runImara(imara, args, options) {
   const { code, stdout, stderr } = await run(imara.file, [...imara.args, ...args, '--json'], options);
   const text = stdout.trim();
+  // .NET's own message ends in a link, which says little by itself.
+  if (/must install (or update )?\.NET/.test(stderr)) throw new Error(`Imara needs .NET 10 for this computer (${process.arch}). Install the SDK from https://dotnet.microsoft.com/download/dotnet/10.0 and restart VS Code.`);
   if (!text.startsWith('{')) throw new Error(stderr.trim().split('\n').at(-1) || `imara ended with code ${code} and no result.`);
   return JSON.parse(text);
 }

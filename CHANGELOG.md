@@ -4,6 +4,7 @@
 
 - `imara copies` starts faster and is about a third quicker, as native code. It no longer needs .NET, and neither do repeated code and missed copies in VS Code.
 - `imara check` answers sooner: about a fifth on a small solution. It also runs on a computer that has only a newer .NET than 10.
+- Fixed: a C# check that was stopped while it started could leave a `dotnet` process running.
 
 ## 0.1.3
 

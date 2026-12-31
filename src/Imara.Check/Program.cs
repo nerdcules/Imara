@@ -2,6 +2,7 @@ using CodeGraph.Workspaces;
 using Imara;
 
 // Started by "imara", which hands over its arguments. Someone who stops that program means this one too.
+using var stop = new CancellationTokenSource();
 if (int.TryParse(Environment.GetEnvironmentVariable("IMARA_PARENT"), out var parent))
 {
     _ = EndWith(parent);
@@ -40,9 +41,16 @@ if (MsBuildSetup.Register("imara") is { } problem)
     return 2;
 }
 
-return words[0] == "methods"
-    ? await MethodsCommand.RunAsync(target, options.Contains("--json"), known, Console.Out, Console.Error, CancellationToken.None)
-    : await CheckCommand.RunAsync(target, options.Contains("--json"), options.Contains("--include-tests"), known, Console.Out, Console.Error, CancellationToken.None);
+try
+{
+    return words[0] == "methods"
+        ? await MethodsCommand.RunAsync(target, options.Contains("--json"), known, Console.Out, Console.Error, stop.Token)
+        : await CheckCommand.RunAsync(target, options.Contains("--json"), options.Contains("--include-tests"), known, Console.Out, Console.Error, stop.Token);
+}
+catch (OperationCanceledException) when (stop.IsCancellationRequested)
+{
+    return 2;
+}
 
 MethodCatalogue? Load(string? folder)
 {
@@ -63,7 +71,7 @@ static int Print(string text)
     return 0;
 }
 
-static async Task EndWith(int parent)
+async Task EndWith(int parent)
 {
     try
     {
@@ -75,5 +83,8 @@ static async Task EndWith(int parent)
         // It has ended already.
     }
 
+    // Quitting at once can leave a helper of Roslyn's behind that waits for ever to be called. Cancelled, Roslyn ends it.
+    await stop.CancelAsync();
+    await Task.Delay(TimeSpan.FromSeconds(10));
     Environment.Exit(2);
 }

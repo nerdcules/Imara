@@ -1,0 +1,41 @@
+{
+  "name": "imara",
+  "displayName": "Imara",
+  "description": "A live picture of repeated code, changes that missed a copy, and C# methods that can hang.",
+  "version": "0.1.0",
+  "publisher": "nerdcules",
+  "license": "MIT",
+  "icon": "media/icon.png",
+  "galleryBanner": { "color": "#b81f2b", "theme": "dark" },
+  "repository": { "type": "git", "url": "https://github.com/nerdcules/Imara.git", "directory": "vscode" },
+  "engines": { "vscode": "^1.95.0" },
+  "categories": ["Linters", "Visualization"],
+  "keywords": ["duplicate code", "copies", "hang", "csharp", "typescript"],
+  "main": "./src/extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": false, "description": "Checking C# loads the project with MSBuild, which can run code from it." },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "commands": [
+      { "command": "imara.openLive", "title": "Open Live View", "category": "Imara", "icon": "$(pulse)" },
+      { "command": "imara.scan", "title": "Scan Now", "category": "Imara" }
+    ],
+    "configuration": {
+      "title": "Imara",
+      "properties": {
+        "imara.live": { "type": "boolean", "default": true, "order": 1, "description": "Scan again whenever a source file is saved or changed on disk. When off, use the command Imara: Scan Now." },
+        "imara.hangChecks": { "type": "string", "enum": ["onSave", "manual", "off"], "default": "onSave", "order": 2, "description": "When to look for C# methods that can hang. This loads the whole solution, so it is slower than looking for copies." },
+        "imara.solution": { "type": "string", "default": "", "scope": "resource", "order": 3, "description": "The .sln, .slnx or .csproj to check, relative to the folder. When empty, Imara takes the solution nearest the top." },
+        "imara.codeLens": { "type": "boolean", "default": true, "order": 4, "description": "Show above a function how many copies it has." },
+        "imara.path": { "type": "string", "default": "", "scope": "machine", "order": 5, "description": "Full path of the imara program (or imara.dll) to use instead of the one inside this extension." }
+      }
+    }
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.js\"",
+    "test:vscode": "node test/vscode/run.js",
+    "package": "node scripts/package.js"
+  }
+}

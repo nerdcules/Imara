@@ -1,3 +1,5 @@
+<img src="assets/logo.svg" alt="" width="96" height="96">
+
 # Imara
 
 Imara finds places where code does the same job in several ways and some of them are wrong. *Imara* is Swahili for strong, firm and stable.
@@ -95,6 +97,21 @@ An entry replaces an earlier one for the same method. Imara takes these files at
 - It does not check for a program that stops reading its input.
 - For downloads, it knows only `HttpClient`. In the latest trial, on 86 open-source projects it had not seen, all 86 "unsafe" and all 13 "safe" verdicts were right. It could not judge 109 others. In the trial before that, on 150 projects, 124 of 129 and 24 of 25 were right: see `diagnostics/download-field-test.md`.
 - On .NET Framework, downloads are not judged.
+
+## How it works
+
+![How Imara works: "imara copies" reads functions and the git history to find copies and changes that missed one; "imara check" loads a C# solution and judges each method, following its callers; both give text or JSON](assets/architecture.svg)
+
+The two checks work separately:
+
+- **`imara copies`** ([src/Imara/Copies](src/Imara/Copies)) parses files without building them. It compares functions by the short runs of code they share, then replays the git history, or your uncommitted work, to see which copies a change did not reach.
+- **`imara check`** ([src/Imara](src/Imara)) needs the compiler's view of the code, so it loads the whole solution. One rule judges programs and one judges downloads. When a time limit comes from outside a method, it looks at the callers.
+
+## In VS Code
+
+The extension in [`vscode`](vscode) draws all of this as you work: which functions are copies, which copies your last change missed, and which methods can hang.
+
+[![The live view of a made-up shop](vscode/media/screenshot.png)](vscode)
 
 ## CodeGraph
 

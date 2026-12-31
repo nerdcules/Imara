@@ -1,0 +1,64 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { test } = require('node:test');
+const { setTimeout: wait } = require('node:timers/promises');
+const { findImara, run, runImara, Job } = require('../src/run');
+const { buildMap, numbers, worthALook } = require('../src/model');
+const { makeShop, imaraPath } = require('./fixture');
+
+const options = (seconds = 60) => ({ seconds, cwd: os.tmpdir(), running: new Set() });
+const node = (code) => ({ file: process.execPath, args: ['-e', code, '--'] });
+
+test('a program that never ends is stopped', async () => {
+  const o = options(1);
+  await assert.rejects(run(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], o), /Stopped after 1 seconds/);
+  assert.equal(o.running.size, 0);
+});
+test('results come through with exit code 1 and 2', async () => {
+  assert.deepEqual(await runImara(node('console.log("{}"); process.exitCode = 1'), [], options()), {});
+  assert.deepEqual(await runImara(node('console.log("{}"); process.exitCode = 2'), [], options()), {});
+});
+test('without a result, the error is what the program said', async () => {
+  await assert.rejects(runImara(node('console.error("no commit"); process.exitCode = 2'), [], options()), /^Error: no commit$/);
+});
+test('a missing program is named, and a relative path refused', () => {
+  assert.throws(() => findImara('', os.tmpdir()), /no imara program inside/);
+  assert.throws(() => findImara(path.join(os.tmpdir(), 'nope'), ''), /does not exist/);
+  assert.throws(() => findImara('imara', ''), /full path/);
+});
+test('asking during a run gives exactly one more run', async () => {
+  let runs = 0, together = 0, most = 0;
+  const job = new Job(async () => {
+    runs++;
+    most = Math.max(most, ++together);
+    await wait(60);
+    together--;
+  }, 5);
+  job.ask();
+  await wait(30);
+  job.ask();
+  job.ask();
+  job.ask();
+  await wait(250);
+  assert.deepEqual([runs, most], [2, 1]);
+  job.stop();
+  job.ask();
+  await wait(30);
+  assert.equal(runs, 2);
+});
+test('the real program finds the copy that a change missed', async (t) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'imara-shop-'));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5 }));
+  const shop = makeShop(folder);
+  shop.edit();
+  const imara = findImara(imaraPath(), '');
+  const [copies, changed] = await Promise.all([runImara(imara, ['copies', folder], options()), runImara(imara, ['copies', folder, '--changed'], options())]);
+  assert.deepEqual([...new Set(worthALook(changed).map((m) => m.missed.name))].sort(), ['invoiceTotal', 'orderTotal']);
+  assert.equal(numbers(copies, changed).repeated, 3);
+  const map = buildMap(copies, changed);
+  assert.equal(map.rows.find((r) => r.name === 'cartTotal').mark, 'changed');
+  assert.equal(map.rows.length, 7);
+});

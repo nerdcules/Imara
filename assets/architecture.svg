@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 530" role="img" aria-labelledby="title desc">
+  <title id="title">How Imara works</title>
+  <desc id="desc">imara copies reads functions and the git history, finds copies, and finds changes that missed one. imara check loads a C# solution, judges each method that runs a program or downloads, and follows its callers. Both give text or JSON to the terminal, CI, AI agents and the VS Code extension.</desc>
+  <style>
+    text { font-family: "Segoe UI", system-ui, -apple-system, Helvetica, Arial, sans-serif; fill: #1b1314; }
+    .h { font-size: 15px; font-weight: 600; fill: #5e5152; }
+    .t { font-size: 15px; font-weight: 600; }
+    .s { font-size: 13px; fill: #5e5152; }
+    .c { font-size: 16px; font-weight: 700; font-family: Consolas, Menlo, monospace; fill: #b81f2b; }
+    .box { fill: #fff; stroke: #a99a9b; }
+    .key { fill: #fff3d6; stroke: #c08a1e; }
+    .lane { fill: #f7efef; stroke: none; }
+    .l { fill: none; stroke: #5e5152; stroke-width: 1.6; }
+  </style>
+  <defs><marker id="a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0L8 4L0 8Z" fill="#5e5152"/></marker></defs>
+  <rect width="1000" height="530" rx="10" fill="#fff"/>
+  <text class="h" x="24" y="36">Your project</text>
+  <text class="h" x="272" y="36">Imara</text>
+  <text class="h" x="800" y="36">Who reads it</text>
+  <rect class="lane" x="272" y="52" width="476" height="216" rx="8"/>
+  <text class="c" x="290" y="79">imara copies</text>
+  <text class="s" x="730" y="79" text-anchor="end">TypeScript, JavaScript, C#, Python</text>
+  <rect class="lane" x="272" y="288" width="476" height="216" rx="8"/>
+  <text class="c" x="290" y="315">imara check</text>
+  <text class="s" x="730" y="315" text-anchor="end">C# only</text>
+  <rect class="box" x="24" y="94" width="200" height="64" rx="6"/>
+  <text class="t" x="38" y="122.5">Source files</text>
+  <text class="s" x="38" y="140.5">those that git tracks</text>
+  <rect class="box" x="24" y="184" width="200" height="64" rx="6"/>
+  <text class="t" x="38" y="212.5">Git history</text>
+  <text class="s" x="38" y="230.5">and uncommitted work</text>
+  <rect class="box" x="24" y="330" width="200" height="64" rx="6"/>
+  <text class="t" x="38" y="358.5">C# solution</text>
+  <text class="s" x="38" y="376.5">.slnx, .sln or .csproj</text>
+  <rect class="box" x="24" y="420" width="200" height="64" rx="6"/>
+  <text class="t" x="38" y="448.5">imara.methods.json</text>
+  <text class="s" x="38" y="466.5">your own methods, optional</text>
+  <rect class="box" x="290" y="94" width="206" height="64" rx="6"/>
+  <text class="t" x="304" y="122.5">Read functions</text>
+  <text class="s" x="304" y="140.5">Tree-sitter</text>
+  <rect class="box" x="290" y="184" width="206" height="64" rx="6"/>
+  <text class="t" x="304" y="212.5">Read changes</text>
+  <text class="s" x="304" y="230.5">git, with a time limit</text>
+  <rect class="key" x="524" y="94" width="206" height="64" rx="6"/>
+  <text class="t" x="538" y="122.5">Find copies</text>
+  <text class="s" x="538" y="140.5">by the code they share</text>
+  <rect class="key" x="524" y="184" width="206" height="64" rx="6"/>
+  <text class="t" x="538" y="212.5">Find missed changes</text>
+  <text class="s" x="538" y="230.5">a copy with the old code</text>
+  <rect class="box" x="290" y="330" width="206" height="64" rx="6"/>
+  <text class="t" x="304" y="358.5">Load the solution</text>
+  <text class="s" x="304" y="376.5">MSBuild and Roslyn</text>
+  <rect class="box" x="290" y="420" width="206" height="64" rx="6"/>
+  <text class="t" x="304" y="448.5">Known methods</text>
+  <text class="s" x="304" y="466.5">methods.json and yours</text>
+  <rect class="key" x="524" y="330" width="206" height="64" rx="6"/>
+  <text class="t" x="538" y="358.5">Judge each method</text>
+  <text class="s" x="538" y="376.5">safe, can hang, not judged</text>
+  <rect class="box" x="524" y="420" width="206" height="64" rx="6"/>
+  <text class="t" x="538" y="448.5">Follow the calls</text>
+  <text class="s" x="538" y="466.5">in all loaded projects</text>
+  <rect class="box" x="800" y="188" width="176" height="180" rx="6"/>
+  <text class="t" x="814" y="232">Text or JSON</text>
+  <text class="s" x="814" y="250">and an exit code</text>
+  <text class="s" x="814" y="267"></text>
+  <text class="s" x="814" y="284">Terminal</text>
+  <text class="s" x="814" y="301">CI</text>
+  <text class="s" x="814" y="318">AI coding agents</text>
+  <text class="s" x="814" y="335">VS Code extension</text>
+  <path class="l" d="M224 126H288" marker-end="url(#a)"/>
+  <path class="l" d="M224 216H288" marker-end="url(#a)"/>
+  <path class="l" d="M224 362H288" marker-end="url(#a)"/>
+  <path class="l" d="M224 452H288" marker-end="url(#a)"/>
+  <path class="l" d="M496 126H522" marker-end="url(#a)"/>
+  <path class="l" d="M496 216H522" marker-end="url(#a)"/>
+  <path class="l" d="M496 362H522" marker-end="url(#a)"/>
+  <path class="l" d="M496 452H510V378H522" marker-end="url(#a)"/>
+  <path class="l" d="M627 158V182" marker-end="url(#a)"/>
+  <path class="l" d="M627 394V418" marker-start="url(#a)" marker-end="url(#a)"/>
+  <path class="l" d="M730 126H772" />
+  <path class="l" d="M730 216H772" />
+  <path class="l" d="M730 362H772" />
+  <path class="l" d="M772 126V362" />
+  <path class="l" d="M772 278H798" marker-end="url(#a)"/>
+</svg>

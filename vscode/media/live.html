@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!--csp-->
+<meta name="viewport" content="width=device-width">
+<title>Imara Live</title>
+<link rel="stylesheet" href="live.css">
+</head>
+<body>
+<header>
+  <img src="logo.svg" alt="" width="36" height="36">
+  <div><h1 id="name">Imara</h1><p id="status" role="status"></p></div>
+  <button id="scan">Scan now</button>
+</header>
+<p id="error" class="note" hidden></p>
+<dl id="numbers"></dl>
+<main>
+  <section id="copies">
+    <h2>Repeated code</h2>
+    <p id="key" class="soft"></p>
+    <div id="map"></div>
+    <button id="all" class="quiet" hidden></button>
+  </section>
+  <div>
+    <section>
+      <h2>Programs and downloads that can hang</h2>
+      <div id="hang"></div>
+    </section>
+    <section>
+      <h2>Since you opened this window</h2>
+      <ol id="log"></ol>
+    </section>
+  </div>
+</main>
+<script src="live.js"></script>
+</body>
+</html>

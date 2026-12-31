@@ -33,6 +33,14 @@ jobs:
       - name: Test
         run: dotnet test --solution Imara.slnx --no-build
 
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: Test the VS Code extension
+        run: npm test
+        working-directory: vscode
+
       - name: Check Imara for programs that can hang
         run: dotnet run --no-build --project src/Imara -- check Imara.slnx --include-tests
 

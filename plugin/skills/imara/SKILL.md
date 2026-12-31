@@ -34,9 +34,11 @@ Run it again after a fix. It does not report edits that change only a number or 
 imara copies <repository>
 ```
 
-The groups at the top come first because commits had to edit several of their copies together: those are the ones most worth merging. Before you write a helper, search the code for one that already does the job.
+Name several repositories to find copies across them too. The groups at the top come first because commits had to edit several of their copies together: those are the ones most worth merging. Before you write a helper, search the code for one that already does the job.
 
-Do not merge copies unless the user asks for it. When they do, take one group at a time, keep what each caller gets the same, and run the tests after each.
+"The same code" means that only the functions' own names, layout, comments, strings or numbers differ. Otherwise the report says how alike they are: read what differs before you call them duplicates.
+
+Do not merge copies unless the user asks for it. When they do, use the "Advice" line as a start, and check it against the code. Take one group at a time, keep what each caller gets the same, and run the tests after each.
 
 The part called "CHANGES THAT MAY HAVE MISSED A COPY" comes from old commits and is often wrong: in a trial, 5 of 11 were. Read both functions first, and present what is left as questions.
 

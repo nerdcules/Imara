@@ -2,10 +2,20 @@ using System.Text.Json;
 
 namespace Imara.Copies;
 
-/// <summary>What the copies in a repository show.</summary>
+/// <summary>One of the folders that were given. <see cref="Error"/> says why it, or the changes in it, could not be read.</summary>
+internal sealed record ReadFolder(string Folder, int Files, int Functions, string? Error = null);
+
+/// <summary>What the copies in one or more repositories show.</summary>
 /// <param name="Since">Set when only the changes since a commit were looked at.</param>
-internal sealed record CopiesResult(IReadOnlyList<MissedChange> Missed, IReadOnlyList<CopyGroup> Groups, int Files, int Functions, string? Since = null)
+internal sealed record CopiesResult(IReadOnlyList<MissedChange> Missed, IReadOnlyList<CopyGroup> Groups, IReadOnlyList<ReadFolder> Folders, string? Since = null)
 {
+    public int Files => Folders.Sum(f => f.Files);
+
+    public int Functions => Folders.Sum(f => f.Functions);
+
+    /// <summary>A file's path in its repository, after the folder's name when there are several.</summary>
+    public string Shown(SourceFile file) => Folders.Count == 1 ? file.Path : $"{Path.GetFileName(Path.TrimEndingDirectorySeparator(Folders[file.Repository].Folder))}/{file.Path}";
+
     /// <summary>For work in progress, whoever made the change is there to judge it, so it need not look like a repair.</summary>
     public bool IsWorthALook(MissedChange missed) => Since is null ? missed.IsLikely : missed.Edits.Any(e => e.Fits);
 }
@@ -20,47 +30,91 @@ internal static class CopiesCommand
     /// 1 only when changes since a commit may have missed a copy: their author can tell. What the history shows is
     /// too often deliberate to fail a build. 2: could not check. Otherwise 0.
     /// </returns>
-    public static int Run(string folder, string? since, bool json, bool all, TextWriter output, TextWriter error)
+    public static int Run(IReadOnlyList<string> folders, string? since, bool json, bool all, TextWriter output, TextWriter error)
     {
-        if (Check(folder, since) is not { } result)
+        var result = Check(folders, since);
+        var wrong = result.Folders.Where(f => f.Error is not null).ToList();
+        foreach (var folder in wrong)
         {
-            error.WriteLine(since is null ? $"not a git repository, or git is not installed: {folder}" : $"not a git repository, or it has no commit {since}: {folder}");
+            error.WriteLine($"{folder.Error}: {folder.Folder}");
+        }
+
+        if (wrong.Count == result.Folders.Count)
+        {
             return 2;
         }
 
         if (result.Files == 0)
         {
-            error.WriteLine($"no TypeScript, JavaScript, C# or Python file is tracked by git in {folder}");
+            error.WriteLine($"no TypeScript, JavaScript, C# or Python file is tracked by git in {string.Join(", ", folders)}");
             return 2;
         }
 
         output.WriteLine(json ? ToJson(result) : ToText(result, all));
-        return since is not null && result.Missed.Any(result.IsWorthALook) ? 1 : 0;
+        return since is not null && result.Missed.Any(result.IsWorthALook) ? 1 : wrong.Count > 0 ? 2 : 0;
     }
 
-    internal static CopiesResult? Check(string folder, string? since = null)
+    /// <summary>Copies are looked for across all the folders: a function may have been copied from one repository to another.</summary>
+    internal static CopiesResult Check(IReadOnlyList<string> folders, string? since = null)
     {
-        if (GitHistory.Open(folder) is not { } repository)
+        var read = new List<ReadFolder>();
+        var functions = new List<Function>();
+        var histories = new List<(GitHistory History, IReadOnlyList<FileChange>? Changes, int Repository)>();
+        var roots = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        try
         {
-            return null;
-        }
+            foreach (var folder in folders)
+            {
+                if (GitHistory.Open(folder) is not { } repository)
+                {
+                    read.Add(new ReadFolder(folder, 0, 0, "not a git repository, or git is not installed"));
+                    continue;
+                }
 
-        using var history = new GitHistory(repository.Root);
-        IReadOnlyList<FileChange>? changes = null;
-        if (since is not null && (changes = history.ChangesSince(since)) is null)
+                if (!roots.Add(repository.Root))
+                {
+                    read.Add(new ReadFolder(folder, 0, 0, "in the same git repository as a folder before it"));
+                    continue;
+                }
+
+                var history = new GitHistory(repository.Root);
+                IReadOnlyList<FileChange>? changes = null;
+                var hasCommit = since is null || (changes = history.ChangesSince(since)) is not null;
+                histories.Add((history, hasCommit ? changes : [], read.Count));
+
+                // shadcn/ui, which many apps are built with, puts its stock components in the app's own folder.
+                var hasStock = repository.Files.Any(f => Path.GetFileName(f) == "components.json");
+                var index = read.Count;
+                var files = repository.Files.Where(f => SourceFile.IsSupported(f) && !IsLeftOut(f) && !(hasStock && f.Contains("components/ui/", StringComparison.Ordinal))).AsParallel().AsOrdered()
+                    .Select(f => Path.Combine(repository.Root, f) is var full && File.Exists(full) ? SourceFile.Parse(f, File.ReadAllText(full), index) : null)
+                    .OfType<SourceFile>().ToList();
+                var before = functions.Count;
+                functions.AddRange(files.SelectMany(f => f.Functions));
+                read.Add(new ReadFolder(folder, files.Count, functions.Count - before, hasCommit ? null : $"it has no commit {since}, so its changes were not looked at"));
+            }
+
+            var pairs = CopyFinder.Find(functions);
+            var missed = new List<MissedChange>();
+            var edits = new Dictionary<Function, HashSet<string>>();
+            foreach (var (history, changes, repository) in histories)
+            {
+                var found = MissedChanges.Find(pairs, history, changes, repository);
+                missed.AddRange(found.Missed);
+                foreach (var (function, commits) in found.Edits)
+                {
+                    edits[function] = commits;
+                }
+            }
+
+            return new CopiesResult(missed, since is null ? CopyGroups.Find(pairs, edits) : [], read, since);
+        }
+        finally
         {
-            return null;
+            foreach (var (history, _, _) in histories)
+            {
+                history.Dispose();
+            }
         }
-
-        // shadcn/ui, which many apps are built with, puts its stock components in the app's own folder.
-        var hasStock = repository.Files.Any(f => Path.GetFileName(f) == "components.json");
-        var files = repository.Files.Where(f => SourceFile.IsSupported(f) && !IsLeftOut(f) && !(hasStock && f.Contains("components/ui/", StringComparison.Ordinal))).AsParallel().AsOrdered()
-            .Select(f => Path.Combine(repository.Root, f) is var full && File.Exists(full) ? SourceFile.Parse(f, File.ReadAllText(full)) : null)
-            .OfType<SourceFile>().ToList();
-        var functions = files.SelectMany(f => f.Functions).ToList();
-        var pairs = CopyFinder.Find(functions);
-        var (missed, edits) = MissedChanges.Find(pairs, history, changes);
-        return new CopiesResult(missed, since is null ? CopyGroups.Find(pairs, edits) : [], files.Count, functions.Count, since);
     }
 
     /// <summary>Tests repeat themselves on purpose, and generated or bundled code is not edited by hand.</summary>
@@ -74,7 +128,7 @@ internal static class CopiesCommand
         var text = new StringWriter();
         if (result.Since is null)
         {
-            WriteGroups(text, result.Groups, all);
+            WriteGroups(text, result, all);
             text.WriteLine();
         }
 
@@ -87,7 +141,7 @@ internal static class CopiesCommand
                 : "A similar function still has the old code. Should it change too?");
             foreach (var group in likely)
             {
-                Write(text, group.Key.Commit, group.Key.Changed, [.. group]);
+                Write(text, result, group.Key.Commit, group.Key.Changed, [.. group]);
             }
         }
         else
@@ -102,7 +156,7 @@ internal static class CopiesCommand
             text.WriteLine($"OTHER CHANGES MADE IN ONE COPY ONLY: {rest.Count}");
             foreach (var group in rest)
             {
-                Write(text, group.Key.Commit, group.Key.Changed, [.. group]);
+                Write(text, result, group.Key.Commit, group.Key.Changed, [.. group]);
             }
         }
 
@@ -121,19 +175,22 @@ internal static class CopiesCommand
         return text.ToString();
     }
 
-    private static void WriteGroups(StringWriter text, IReadOnlyList<CopyGroup> groups, bool all)
+    private static void WriteGroups(StringWriter text, CopiesResult result, bool all)
     {
+        var groups = result.Groups;
         if (groups.Count > 0)
         {
             text.WriteLine($"FUNCTIONS THAT EXIST MORE THAN ONCE: {groups.Count}, about {groups.Sum(g => g.ExtraLines)} extra lines");
             foreach (var group in all ? groups : groups.Take(MostGroups))
             {
                 text.WriteLine();
-                text.WriteLine($"{group.Functions.Count} copies, {group.ExtraLines} extra lines" + (group.Repeated > 0 ? $", {group.Repeated} commit(s) edited more than one" : ""));
+                text.WriteLine($"{group.Functions.Count} copies, {(group.Alike >= 1 ? "the same code" : $"at least {Math.Floor(group.Alike * 100)}% alike")}, {group.ExtraLines} extra lines" + (group.Repeated > 0 ? $", {group.Repeated} commit(s) edited more than one" : ""));
                 foreach (var function in group.Functions)
                 {
-                    text.WriteLine($"  {function.File.Path}:{function.Line}  {function.Name}");
+                    text.WriteLine($"  {result.Shown(function.File)}:{function.Line}  {function.Name}");
                 }
+
+                text.WriteLine($"  Advice: {group.Advice}");
             }
 
             if (!all && groups.Count > MostGroups)
@@ -148,14 +205,14 @@ internal static class CopiesCommand
         }
     }
 
-    private static void Write(StringWriter text, Commit commit, Function changed, IReadOnlyList<MissedChange> missed)
+    private static void Write(StringWriter text, CopiesResult result, Commit commit, Function changed, IReadOnlyList<MissedChange> missed)
     {
         text.WriteLine();
         text.WriteLine(commit.Id is null ? commit.Subject : $"{commit.Id[..7]} {commit.Date:yyyy-MM-dd}  {commit.Subject}");
-        text.WriteLine($"  changed:   {changed.File.Path}:{missed[0].Edits[0].ChangedLine}  {changed.Name}");
+        text.WriteLine($"  changed:   {result.Shown(changed.File)}:{missed[0].Edits[0].ChangedLine}  {changed.Name}");
         foreach (var copy in missed)
         {
-            text.WriteLine($"  not here:  {copy.Missed.File.Path}:{copy.Edits[0].MissedLine}  {copy.Missed.Name}");
+            text.WriteLine($"  not here:  {result.Shown(copy.Missed.File)}:{copy.Edits[0].MissedLine}  {copy.Missed.Name}");
         }
 
         foreach (var edit in missed[0].Edits.OrderByDescending(e => e.Fits && e.Protects).Take(2))
@@ -184,10 +241,11 @@ internal static class CopiesCommand
             Shared = Math.Round(m.Shared, 2),
             Edits = m.Edits.Select(e => new { e.ChangedLine, e.MissedLine, e.Old, e.New }),
         }),
-        Copies = result.Groups.Select(g => new { g.Repeated, g.ExtraLines, Functions = g.Functions.Select(Place) }),
+        Copies = result.Groups.Select(g => new { g.Repeated, g.ExtraLines, Alike = Math.Floor(g.Alike * 100) / 100, g.Advice, Functions = g.Functions.Select(Place) }),
         result.Files,
         result.Functions,
+        result.Folders,
     }, Json);
 
-    private static object Place(Function function) => new { File = function.File.Path, function.Line, function.LastLine, function.Name };
+    private static object Place(Function function) => new { File = function.File.Path, Folder = function.File.Repository, function.Line, function.LastLine, function.Name };
 }

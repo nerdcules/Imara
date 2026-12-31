@@ -48,6 +48,12 @@ imara copies path/to/app
 
 This lists functions that are nearly the same, and how many commits had to edit more than one of them. It then lists changes in the Git history that reached only one of two similar functions. It reads TypeScript, JavaScript, C# and Python, and needs no build and no installed packages.
 
+Imara compares the code, not the names: two functions that are both called `save` are not copies unless their code is. "The same code" means that only the functions' own names, layout, comments, text in quotes or numbers differ. Each group comes with advice, such as which values to make parameters, or when a C# method could be an extension method. Name several folders to find copies across repositories:
+
+```bash
+imara copies path/to/web path/to/api
+```
+
 To check your own work before you commit it, or an agent's:
 
 ```bash
@@ -145,9 +151,9 @@ The two checks work separately:
 
 ## In VS Code
 
-The extension in [`vscode`](vscode) draws all of this as you work: which functions are copies, which copies your last change missed, and which methods can hang.
+The extension in [`vscode`](vscode) draws all of this as you work, for every project in the window: which files repeat each other, which copies your last change missed, and which methods can hang.
 
-[![The live view of a made-up C# shop](vscode/media/screenshot.png)](vscode)
+[![The live view of a made-up shop with an Angular, a .NET 10 and a .NET Framework 4.8 project](vscode/media/screenshot.png)](vscode)
 
 ## CodeGraph
 

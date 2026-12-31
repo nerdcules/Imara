@@ -2,9 +2,10 @@ using CodeGraph.Workspaces;
 using Imara;
 
 const string Usage = """
-    imara copies <folder in a git repository> [--changed[=<commit>]] [--json] [--all]
+    imara copies <folder in a git repository>... [--changed[=<commit>]] [--json] [--all]
 
-    Finds functions that exist more than once, and changes that reached only one of the copies.
+    Finds functions that exist more than once, and changes that reached only one of the copies. Give several folders to
+    find copies across repositories.
     --changed looks only at your work since a commit (HEAD if you name none): run it before you commit.
     Reads TypeScript, JavaScript, C# and Python. Needs no build.
     Exit code: 0 done, 1 with --changed when a copy may have been missed, 2 could not check.
@@ -36,9 +37,9 @@ if (args is ["--version"])
 }
 
 var options = args.Where(a => a.StartsWith('-')).ToList();
-if (args.Where(a => !a.StartsWith('-')).ToList() is ["copies", var folder] && options.All(o => o is "--json" or "--all" or "--changed" || o.StartsWith("--changed=", StringComparison.Ordinal)))
+if (args.Where(a => !a.StartsWith('-')).ToList() is ["copies", _, ..] and [_, .. var folders] && options.All(o => o is "--json" or "--all" or "--changed" || o.StartsWith("--changed=", StringComparison.Ordinal)))
 {
-    if (!Directory.Exists(folder))
+    if (folders.Find(f => !Directory.Exists(f)) is { } folder)
     {
         Console.Error.WriteLine($"not a folder: {folder}");
         return 2;
@@ -47,7 +48,7 @@ if (args.Where(a => !a.StartsWith('-')).ToList() is ["copies", var folder] && op
     // File names and commit titles can be in any language.
     Console.OutputEncoding = System.Text.Encoding.UTF8;
     var since = options.LastOrDefault(o => o.StartsWith("--changed", StringComparison.Ordinal))?.Split('=', 2) is { } changed ? changed.ElementAtOrDefault(1) ?? "HEAD" : null;
-    return Imara.Copies.CopiesCommand.Run(Path.GetFullPath(folder), since, options.Contains("--json"), options.Contains("--all"), Console.Out, Console.Error);
+    return Imara.Copies.CopiesCommand.Run(folders.ConvertAll(Path.GetFullPath), since, options.Contains("--json"), options.Contains("--all"), Console.Out, Console.Error);
 }
 
 var words = args.Where(a => !a.StartsWith('-')).ToList();

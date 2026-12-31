@@ -4,7 +4,7 @@
 set -eu
 
 main() {
-  version=0.1.0
+  version=0.1.1
   from="https://github.com/nerdcules/Imara/releases/download/v$version"
   home="${IMARA_HOME:-${HOME:?}/.imara}"
 

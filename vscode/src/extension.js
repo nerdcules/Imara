@@ -3,196 +3,9 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const vscode = require('vscode');
-const { findImara, run, runImara, Job } = require('./run');
-const { isSource, pickSolution, buildMap, numbers, events, worthALook, inside } = require('./model');
-
-const COPIES_SECONDS = 120;
-const HANG_SECONDS = 300;
-
-/** Watches one folder and keeps the latest results. */
-class Live {
-  constructor(context, folder) {
-    this.context = context;
-    this.folder = folder;
-    this.root = folder.uri.fsPath;
-    this.children = new Set();
-    this.results = { copies: null, changed: null, hang: null };
-    this.status = { copies: { state: 'waiting' }, hang: { state: 'waiting' } };
-    this.log = [];
-    this.history = [];
-    this.limit = 40;
-    this.changed = new vscode.EventEmitter();
-    this.copiesJob = new Job(() => this.scanCopies(), 300);
-    this.hangJob = new Job(() => this.scanHang(), 2000);
-  }
-
-  setting(name) {
-    return vscode.workspace.getConfiguration('imara', this.folder.uri).get(name);
-  }
-
-  options(seconds) {
-    return { seconds, cwd: this.context.extensionPath, running: this.children };
-  }
-
-  imara() {
-    return findImara(this.setting('path'), this.context.extensionPath);
-  }
-
-  async start() {
-    try {
-      const { code, stdout } = await run('git', ['-C', this.root, 'rev-parse', '--show-cdup'], this.options(20));
-      // The way up, not the full path: git resolves links, and the files VS Code names would then seem to be elsewhere.
-      this.gitRoot = code === 0 ? path.resolve(this.root, stdout.trim()) : null;
-    } catch {
-      this.gitRoot = null;
-    }
-    this.watch();
-    if (this.setting('live')) this.scan(false);
-  }
-
-  watch() {
-    const root = this.gitRoot ?? this.root;
-    const watcher = (pattern, heard) => {
-      const w = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(root), pattern));
-      w.onDidChange(heard);
-      w.onDidCreate(heard);
-      w.onDidDelete(heard);
-      this.context.subscriptions.push(w);
-    };
-    // The watcher also hears an AI agent, or git, changing files outside the editor.
-    watcher('**/*.{ts,mts,cts,tsx,js,jsx,mjs,cjs,cs,py}', (uri) => this.touched(uri.fsPath));
-    // A commit, or a file git starts to track, changes what counts as uncommitted.
-    watcher('.git/{index,logs/HEAD}', () => this.setting('live') && this.copiesJob.ask());
-    this.context.subscriptions.push(vscode.workspace.onDidSaveTextDocument((d) => d.uri.scheme === 'file' && this.touched(d.uri.fsPath)));
-  }
-
-  touched(file) {
-    const relative = path.relative(this.gitRoot ?? this.root, file);
-    if (relative.startsWith('..') || path.isAbsolute(relative) || !isSource(relative) || !this.setting('live')) return;
-    this.touchedFile = relative.replaceAll('\\', '/');
-    this.changed.fire('touched');
-    this.copiesJob.ask();
-    if (/\.cs$/i.test(file) && this.setting('hangChecks') === 'onSave') this.hangJob.ask();
-  }
-
-  /** @param {boolean} byHand Whether the user asked, which also runs checks set to "manual". */
-  scan(byHand) {
-    this.copiesJob.ask(true);
-    const when = this.setting('hangChecks');
-    if (when === 'onSave' || (byHand && when === 'manual')) this.hangJob.ask(true);
-    else if (when === 'off') this.set('hang', { state: 'off' });
-  }
-
-  set(check, status) {
-    this.status[check] = status;
-    this.changed.fire('state');
-  }
-
-  async measured(check, work) {
-    const started = Date.now();
-    this.set(check, { ...this.status[check], state: 'running' });
-    try {
-      const update = await work();
-      if (!update) return;
-      const next = { ...this.results, ...update };
-      const time = Date.now();
-      this.log = [...events(this.results, next).map((e) => ({ ...e, time })), ...this.log].slice(0, 50);
-      this.results = next;
-      this.set(check, { state: 'done', time, took: time - started });
-    } catch (error) {
-      if (/^no TypeScript/.test(error.message)) {
-        this.set(check, { state: 'none', text: 'No TypeScript, JavaScript, C# or Python file is tracked by git here.' });
-        return;
-      }
-      // The old result stays on screen, marked as old.
-      this.set(check, { state: 'failed', error: error.message, time: Date.now() });
-    }
-  }
-
-  scanCopies() {
-    return this.measured('copies', async () => {
-      if (!this.gitRoot) {
-        this.set('copies', { state: 'none' });
-        return null;
-      }
-      const imara = this.imara();
-      const [copies, changed] = await Promise.all([
-        runImara(imara, ['copies', this.gitRoot], this.options(COPIES_SECONDS)),
-        this.changedSince(imara),
-      ]);
-      const last = this.history.at(-1);
-      const extraLines = numbers(copies).extraLines;
-      if (last?.extraLines !== extraLines) this.history = [...this.history, { time: Date.now(), extraLines }].slice(-100);
-      return { copies, changed };
-    });
-  }
-
-  async changedSince(imara) {
-    // A repository without a commit has nothing to compare with.
-    const { code } = await run('git', ['-C', this.gitRoot, 'rev-parse', '--verify', '--quiet', 'HEAD'], this.options(20));
-    return code === 0 ? runImara(imara, ['copies', this.gitRoot, '--changed'], this.options(COPIES_SECONDS)) : { missed: [] };
-  }
-
-  scanHang() {
-    return this.measured('hang', async () => {
-      const solution = await this.findSolution();
-      if (!solution) {
-        this.set('hang', { state: 'none' });
-        return null;
-      }
-      this.solution = path.relative(this.root, solution).replaceAll('\\', '/');
-      const hang = await runImara(this.imara(), ['check', solution], this.options(HANG_SECONDS));
-      this.hangRoot = path.dirname(solution);
-      return { hang };
-    });
-  }
-
-  async findSolution() {
-    const set = this.setting('solution');
-    if (set) {
-      const full = path.resolve(this.root, set);
-      if (!fs.existsSync(full)) throw new Error(`imara.solution does not exist: ${set}`);
-      return full;
-    }
-    const found = await vscode.workspace.findFiles(new vscode.RelativePattern(this.folder, '**/*.{sln,slnx}'), '**/{node_modules,bin,obj}/**', 100);
-    const first = pickSolution(found.map((u) => path.relative(this.root, u.fsPath)));
-    return first && path.join(this.root, first);
-  }
-
-  /** The file on disk behind a result. Results are data from the project, so they may not point outside it. */
-  locate(file, hang) {
-    const root = hang ? this.hangRoot : this.gitRoot;
-    if (!root) return null;
-    const full = inside(root, file);
-    // A solution can include projects beside its own folder.
-    return full ?? (hang && this.gitRoot ? inside(this.gitRoot, path.resolve(root, file)) : null);
-  }
-
-  view() {
-    const { copies, changed, hang } = this.results;
-    return {
-      type: 'state',
-      name: this.folder.name,
-      status: this.status,
-      live: this.setting('live'),
-      numbers: numbers(copies, changed, hang),
-      map: copies && buildMap(copies, changed, this.limit),
-      all: this.limit === Infinity,
-      hang: hang && { sites: hang.sites.filter((s) => s.verdict !== 'NotApplicable'), notChecked: hang.notChecked, solution: this.solution },
-      history: this.history,
-      log: this.log,
-      touched: this.touchedFile,
-      active: this.active,
-    };
-  }
-
-  dispose() {
-    this.copiesJob.stop();
-    this.hangJob.stop();
-    for (const child of this.children) child.kill('SIGKILL');
-    this.changed.dispose();
-  }
-}
+const { Live } = require('./live');
+const tree = require('./tree');
+const { numbers } = require('../media/map');
 
 /** The live view, in an editor tab. */
 class Panel {
@@ -215,7 +28,7 @@ class Panel {
     panel.webview.html = fs.readFileSync(path.join(media.fsPath, 'live.html'), 'utf8')
       .replace('<!--csp-->', `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${panel.webview.cspSource}; style-src ${panel.webview.cspSource}; script-src 'nonce-${nonce}'">`)
       .replace('live.css', uri('live.css')).replace('logo.svg', uri('logo.svg'))
-      .replace('<script src="live.js"', `<script nonce="${nonce}" src="${uri('live.js')}"`);
+      .replace(/<script src="(map|live)\.js"/g, (_, name) => `<script nonce="${nonce}" src="${uri(`${name}.js`)}"`);
     panel.webview.onDidReceiveMessage((m) => this.heard(m));
     panel.onDidDispose(() => (this.panel = undefined));
   }
@@ -229,24 +42,36 @@ class Panel {
 
   async heard(message) {
     if (message.type === 'ready') this.send('state');
+    if (message.type === 'error') console.error(`Imara's live view: ${message.text}`);
     if (message.type === 'scan') this.live.scan(true);
-    if (message.type === 'all') {
-      this.live.limit = message.on ? Infinity : 40;
-      this.send('state');
-    }
-    if (message.type === 'open') {
-      const file = this.live.locate(String(message.file), message.hang === true);
-      if (!file) return;
-      const at = new vscode.Position(Math.max(0, (Number(message.line) || 1) - 1), 0);
-      // Beside the live view, not over it.
-      const column = this.panel?.viewColumn === vscode.ViewColumn.One ? vscode.ViewColumn.Two : vscode.ViewColumn.One;
-      try {
-        await vscode.window.showTextDocument(vscode.Uri.file(file), { viewColumn: column, selection: new vscode.Range(at, at) });
-      } catch (error) {
-        vscode.window.showWarningMessage(`Imara could not open ${message.file}: ${error.message}`);
+    // Beside the live view, not over it.
+    const viewColumn = this.panel?.viewColumn === vscode.ViewColumn.One ? vscode.ViewColumn.Two : vscode.ViewColumn.One;
+    try {
+      if (message.type === 'open') {
+        const file = this.live.locate(String(message.file));
+        if (!file) return;
+        const at = new vscode.Position(Math.max(0, (Number(message.line) || 1) - 1), 0);
+        await vscode.window.showTextDocument(vscode.Uri.file(file), { viewColumn, selection: new vscode.Range(at, at) });
       }
+      if (message.type === 'compare') {
+        const [a, b] = [message.a, message.b].map((f) => ({ name: String(f.name), uri: this.excerpt(f) }));
+        if (a.uri && b.uri) await vscode.commands.executeCommand('vscode.diff', a.uri, b.uri, `${a.name} ↔ ${b.name}`, { viewColumn, preview: true });
+      }
+    } catch (error) {
+      vscode.window.showWarningMessage(`Imara could not open that: ${error.message}`);
     }
   }
+
+  /** An address for one function of a file, which readExcerpt turns into its text. */
+  excerpt(f) {
+    const file = this.live.locate(String(f.file));
+    return file && vscode.Uri.file(file).with({ scheme: 'imara-function', query: `${Number(f.line)}-${Number(f.lastLine)}` });
+  }
+}
+
+function readExcerpt(uri) {
+  const [first, last] = uri.query.split('-').map(Number);
+  return fs.readFileSync(uri.with({ scheme: 'file', query: '' }).fsPath, 'utf8').split(/\r?\n/).slice(first - 1, last).join('\n');
 }
 
 function showProblems(live, diagnostics) {
@@ -258,24 +83,24 @@ function showProblems(live, diagnostics) {
     if (related) d.relatedInformation = [related];
     byFile.set(file, [...(byFile.get(file) ?? []), d]);
   };
-  for (const m of worthALook(live.results.changed)) {
+  const { missed, sites } = live.results;
+  for (const m of missed ?? []) {
     const changed = live.locate(m.changed.file);
-    const line = m.edits[0]?.missedLine ?? m.missed.line;
-    add(live.locate(m.missed.file), line, `${m.missed.name} still has the old code. Its copy ${m.changed.name} in ${m.changed.file} was changed. Should this change too?`,
+    add(live.locate(m.missed.file), m.edits[0]?.missedLine ?? m.missed.line, `${m.missed.name} still has the old code. Its copy ${m.changed.name} in ${m.changed.file} was changed. Should this change too?`,
       changed && new vscode.DiagnosticRelatedInformation(new vscode.Location(vscode.Uri.file(changed), new vscode.Position((m.edits[0]?.changedLine ?? m.changed.line) - 1, 0)), 'the changed copy'));
   }
-  for (const s of live.results.hang?.sites ?? []) if (s.verdict === 'Unsafe') add(live.locate(s.file, true), s.line, `${s.method} can hang. ${s.problems.join(' ')}`);
+  for (const s of sites ?? []) if (s.verdict === 'Unsafe') add(live.locate(s.file), s.line, `${s.method} can hang. ${s.problems.join(' ')}`);
   diagnostics.clear();
   for (const [file, list] of byFile) diagnostics.set(vscode.Uri.file(file), list);
 }
 
 function showStatus(live, item) {
-  const n = numbers(live.results.copies, live.results.changed, live.results.hang);
-  const failed = Object.values(live.status).find((s) => s.state === 'failed');
+  const n = numbers(live.results);
+  const failed = [...live.projects, ...live.targets].filter((p) => p.state === 'failed');
   const busy = Object.values(live.status).some((s) => s.state === 'running');
   const parts = [n.missed ? `${n.missed} missed ${n.missed === 1 ? 'copy' : 'copies'}` : '', n.unsafe ? `${n.unsafe} can hang` : ''].filter(Boolean);
-  item.text = `$(${failed ? 'warning' : busy ? 'sync~spin' : 'pulse'}) Imara${parts.length ? `: ${parts.join(', ')}` : ''}`;
-  item.tooltip = failed ? failed.error : n.repeated === null ? 'Open the live view' : `${n.repeated} functions exist more than once, ${n.extraLines} extra lines. Click for the live view.`;
+  item.text = `$(${busy ? 'sync~spin' : failed.length ? 'warning' : 'pulse'}) Imara${parts.length ? `: ${parts.join(', ')}` : ''}`;
+  item.tooltip = failed.length ? failed.map((p) => `${p.name}: ${p.error}`).join('\n') : n.repeated === null ? 'Open the live view' : `${n.repeated} groups of copies, ${n.extraLines} extra lines. Click for the live view.`;
   item.backgroundColor = n.missed ? new vscode.ThemeColor('statusBarItem.warningBackground') : undefined;
 }
 
@@ -288,8 +113,9 @@ class CopyLens {
 
   provideCodeLenses(document) {
     const { live } = this;
-    if (!live.gitRoot || !live.setting('codeLens')) return [];
-    const file = path.relative(live.gitRoot, document.uri.fsPath).replaceAll('\\', '/');
+    if (!live.setting('codeLens')) return [];
+    const { copies, missed } = live.results;
+    const file = live.show(document.uri.fsPath);
     const lenses = [];
     const add = (line, title, others) => {
       if (line > document.lineCount) return;
@@ -298,9 +124,9 @@ class CopyLens {
       lenses.push(new vscode.CodeLens(new vscode.Range(at, at), { title, command: 'editor.action.showReferences', arguments: [document.uri, at, places] }));
     };
     const old = new Map();
-    for (const m of worthALook(live.results.changed)) if (m.changed.file === file) old.set(m.changed.line, [...(old.get(m.changed.line) ?? []), m.missed]);
-    for (const [line, missed] of old) add(line, `${missed.length} ${missed.length === 1 ? 'copy still has' : 'copies still have'} the old code`, missed);
-    for (const g of live.results.copies?.copies ?? []) {
+    for (const m of missed ?? []) if (m.changed.file === file) old.set(m.changed.line, [...(old.get(m.changed.line) ?? []), m.missed]);
+    for (const [line, those] of old) add(line, `${those.length} ${those.length === 1 ? 'copy still has' : 'copies still have'} the old code`, those);
+    for (const g of copies ?? []) {
       for (const f of g.functions) {
         if (f.file !== file) continue;
         const others = g.functions.filter((o) => o !== f);
@@ -313,49 +139,53 @@ class CopyLens {
 }
 
 function activate(context) {
-  const folder = vscode.workspace.workspaceFolders?.find((f) => f.uri.scheme === 'file');
-  if (!folder) {
-    const none = () => vscode.window.showInformationMessage('Open a folder first. Imara looks at the first folder of the window.');
-    context.subscriptions.push(vscode.commands.registerCommand('imara.openLive', none), vscode.commands.registerCommand('imara.scan', none));
-    return undefined;
-  }
-
-  const live = new Live(context, folder);
+  const live = new Live(context);
   const panel = new Panel(context, live);
   const diagnostics = vscode.languages.createDiagnosticCollection('imara');
   const item = vscode.window.createStatusBarItem('imara.status', vscode.StatusBarAlignment.Left, 0);
   item.name = 'Imara';
   item.command = 'imara.openLive';
-  item.show();
   const lens = new CopyLens(live);
+  const list = tree.register(vscode, live);
   const follow = (editor) => {
     if (!editor || editor.document.uri.scheme !== 'file') return;
-    live.active = path.relative(live.gitRoot ?? live.root, editor.document.uri.fsPath).replaceAll('\\', '/');
+    live.active = live.show(editor.document.uri.fsPath);
     panel.send('active');
   };
+  const start = async () => {
+    if (live.folders.length) item.show();
+    else item.hide();
+    await live.start();
+    follow(vscode.window.activeTextEditor);
+  };
+  const withFolder = (action) => () => (live.folders.length ? action() : vscode.window.showInformationMessage('Open a folder first.'));
 
   context.subscriptions.push(
-    live, diagnostics, item, lens.stale,
+    live, diagnostics, item, lens.stale, list,
     live.changed.event((what) => {
       panel.send(what);
       if (what !== 'state') return;
       showStatus(live, item);
       showProblems(live, diagnostics);
+      list.refresh();
       lens.stale.fire();
     }),
-    vscode.commands.registerCommand('imara.openLive', () => panel.open()),
-    vscode.commands.registerCommand('imara.scan', () => live.scan(true)),
+    vscode.commands.registerCommand('imara.openLive', withFolder(() => panel.open())),
+    vscode.commands.registerCommand('imara.open', (at) => panel.heard({ type: 'open', file: at.file, line: at.line })),
+    vscode.commands.registerCommand('imara.scan', withFolder(() => live.scan(true))),
     vscode.window.onDidChangeActiveTextEditor(follow),
+    vscode.workspace.registerTextDocumentContentProvider('imara-function', { provideTextDocumentContent: readExcerpt }),
     vscode.languages.registerCodeLensProvider(['typescript', 'typescriptreact', 'javascript', 'javascriptreact', 'csharp', 'python'].map((language) => ({ language, scheme: 'file' })), lens),
+    vscode.workspace.onDidChangeWorkspaceFolders(start),
     vscode.workspace.onDidChangeConfiguration((e) => {
-      if (!e.affectsConfiguration('imara', folder.uri)) return;
+      if (!e.affectsConfiguration('imara')) return;
       if (live.setting('live')) live.scan(false);
       else live.changed.fire('state');
     }),
   );
   showStatus(live, item);
-  live.start().then(() => follow(vscode.window.activeTextEditor));
-  return { live, panel };
+  start();
+  return { live, panel, list };
 }
 
 module.exports = { activate };

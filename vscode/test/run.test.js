@@ -6,7 +6,8 @@ const path = require('node:path');
 const { test } = require('node:test');
 const { setTimeout: wait } = require('node:timers/promises');
 const { findImara, run, runImara, Job } = require('../src/run');
-const { buildMap, numbers, worthALook } = require('../src/model');
+const { readable } = require('../src/model');
+const { buildMap, numbers } = require('../media/map');
 const { makeShop, imaraPath } = require('./fixture');
 
 const options = (seconds = 60) => ({ seconds, cwd: os.tmpdir(), running: new Set() });
@@ -69,9 +70,10 @@ test('the real program finds the copy that a change missed', async (t) => {
   shop.edit();
   const imara = findImara(imaraPath(), '');
   const [copies, changed] = await Promise.all([runImara(imara, ['copies', folder], options()), runImara(imara, ['copies', folder, '--changed'], options())]);
-  assert.deepEqual([...new Set(worthALook(changed).map((m) => m.missed.name))].sort(), ['invoiceTotal', 'orderTotal']);
-  assert.equal(numbers(copies, changed).repeated, 3);
-  const map = buildMap(copies, changed);
+  const { copies: read, missed } = readable(copies, [{ prefix: '' }], changed);
+  assert.deepEqual([...new Set(missed.map((m) => m.missed.name))].sort(), ['invoiceTotal', 'orderTotal']);
+  assert.equal(read.length, 3);
+  const map = buildMap(read, missed);
   assert.equal(map.rows.find((r) => r.name === 'cartTotal').mark, 'changed');
   assert.equal(map.rows.length, 7);
 });

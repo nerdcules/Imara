@@ -3,7 +3,7 @@
 & {
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue' # Without this, Windows PowerShell downloads very slowly.
-    $version = '0.1.0'
+    $version = '0.1.1'
     $from = "https://github.com/nerdcules/Imara/releases/download/v$version"
     $folder = if ($env:IMARA_HOME) { $env:IMARA_HOME } else { Join-Path $HOME '.imara' }
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12

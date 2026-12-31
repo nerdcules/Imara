@@ -1,8 +1,18 @@
 # Changes
 
-## Next
+## 0.1.1
 
+- The live view covers every project in the window, not only the first folder and one solution. It names each one it could not read.
+- .NET Framework 4.8 projects that are in no solution are checked for hangs too.
+- `imara copies` takes several folders and finds copies across repositories.
+- A grid shows which files, folders or projects repeat each other. Choose a square to list the copies, and compare two side by side.
+- Filters: missed copies, repeated code or hangs; by project, file or function; and hangs by verdict and kind.
+- Advice for each group of copies: where to put the one that stays, which values to make parameters, and when a C# method could be an extension method. Methods that can hang get advice too.
+- An Imara icon in the activity bar opens a list of what was found, with a count.
+- Each group of copies says whether its functions are the same code, or how alike they are.
 - The live view says plainly when .NET 10 is missing.
+
+To update, run the same install line again. [How to install](https://github.com/nerdcules/Imara#install)
 
 ## 0.1.0
 

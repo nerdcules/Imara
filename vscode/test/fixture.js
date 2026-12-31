@@ -83,6 +83,43 @@ function makeShop(folder) {
   return { edit: () => write('web/cart/total.ts', total('cartTotal', '0.2').replace('item.quantity <= 0', 'item.quantity <= 0 || item.price < 0')), git, write };
 }
 
+/** A .NET Framework 4.8 project in the old format, which is in no solution and not in git. */
+function makeLegacy(folder) {
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, 'Legacy.csproj'), `<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
+    <OutputType>Library</OutputType>
+    <AssemblyName>Legacy</AssemblyName>
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
+    <OutputPath>bin\\</OutputPath>
+  </PropertyGroup>
+  <ItemGroup><Reference Include="System" /></ItemGroup>
+  <ItemGroup><Compile Include="Reports.cs" /></ItemGroup>
+  <Import Project="$(MSBuildToolsPath)\\Microsoft.CSharp.targets" />
+</Project>
+`);
+  fs.writeFileSync(path.join(folder, 'Reports.cs'), `using System.Diagnostics;
+namespace Legacy
+{
+    public static class Reports
+    {
+        public static string Print(string file)
+        {
+            using (var process = Process.Start(new ProcessStartInfo("printer.exe", file) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true }))
+            {
+                var output = process.StandardOutput.ReadToEnd();
+                process.WaitForExit();
+                return output;
+            }
+        }
+    }
+}
+`);
+}
+
 /** The program to test with: IMARA, or the one a build of the repository leaves. */
 function imaraPath() {
   const name = process.platform === 'win32' ? 'imara.exe' : 'imara';
@@ -93,4 +130,4 @@ function imaraPath() {
   return found;
 }
 
-module.exports = { makeShop, imaraPath };
+module.exports = { makeShop, makeLegacy, imaraPath };

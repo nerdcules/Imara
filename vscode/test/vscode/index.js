@@ -21,15 +21,23 @@ async function until(what, test, seconds = 40) {
 
 exports.run = async () => {
   try {
-    const { live, panel } = await vscode.extensions.getExtension('nerdcules.imara').activate();
+    const { live, panel, list } = await vscode.extensions.getExtension('nerdcules.imara').activate();
     const root = vscode.workspace.workspaceFolders[0].uri.fsPath;
+    const office = vscode.workspace.workspaceFolders[1].uri.fsPath;
     const problems = (file) => vscode.languages.getDiagnostics(vscode.Uri.file(path.join(root, file))).filter((d) => d.source === 'Imara');
 
     await vscode.commands.executeCommand('imara.openLive');
     let ready = false;
-    panel.panel.webview.onDidReceiveMessage((m) => (ready ||= m.type === 'ready'));
+    const wrong = [];
+    panel.panel.webview.onDidReceiveMessage((m) => {
+      ready ||= m.type === 'ready';
+      if (m.type === 'error') wrong.push(m.text);
+    });
     await until('the page inside the live view starts', () => ready);
-    await until('copies are read at the start', () => live.results.copies?.copies.length === 3);
+    await until('copies are read at the start', () => live.status.copies.state === 'done' && live.results.copies?.length === 3);
+    // Both repositories hold the same code, so every function has copies in the other one.
+    assert.deepEqual(live.results.copies.map((g) => new Set(g.functions.map((f) => f.file.split('/')[0])).size), [2, 2, 2]);
+    assert.deepEqual(live.projects.map((p) => [p.name, p.state]), [['shop', 'done'], ['intranet', 'done'], ['legacy', 'no-git']]);
     assert.equal(problems('web/checkout/summary.ts').length, 0);
 
     const uri = vscode.Uri.file(path.join(root, 'web/cart/total.ts'));
@@ -43,13 +51,13 @@ exports.run = async () => {
     assert.match(vscode.workspace.textDocuments.length ? (await vscode.workspace.openTextDocument(vscode.Uri.file(path.join(root, 'web/checkout/summary.ts')))).lineAt(problem.range.start.line).text : '', /item.quantity <= 0/);
 
     const lenses = async (file) => (await vscode.commands.executeCommand('vscode.executeCodeLensProvider', vscode.Uri.file(path.join(root, file)), 10)).map((l) => l.command?.title);
-    assert.deepEqual(await lenses('web/cart/total.ts'), ['2 copies still have the old code']);
-    assert.ok((await lenses('web/checkout/summary.ts')).includes('1 other copy, edited together in 3 commits'));
+    assert.deepEqual(await lenses('web/cart/total.ts'), ['5 copies still have the old code']);
+    assert.match((await lenses('web/checkout/summary.ts')).join(), /4 other copies, edited together in \d commits/);
     log('ok   the functions show their copies above them');
 
     // As an AI agent does: straight to disk, not through the editor.
-    for (const file of ['web/checkout/summary.ts', 'web/admin/invoices.ts']) {
-      const full = path.join(root, file);
+    const all = ['web/cart/total.ts', 'web/checkout/summary.ts', 'web/admin/invoices.ts'].flatMap((file) => [path.join(root, file), path.join(office, 'intranet', file)]);
+    for (const full of all.slice(1)) {
       fs.writeFileSync(full, fs.readFileSync(full, 'utf8').replace('item.quantity <= 0', 'item.quantity <= 0 || item.price < 0'));
     }
     await until('after the copies are changed on disk, the mark goes', () => !problems('web/checkout/summary.ts').length);
@@ -57,14 +65,31 @@ exports.run = async () => {
 
     // The shop is not restored, so its references may be missing: either a verdict or a plain "not checked".
     await until('the C# check ends', () => ['done', 'failed'].includes(live.status.hang.state), 60);
-    log(`     ${JSON.stringify({ status: live.status.hang, hang: live.results.hang })}`);
+    log(`     ${JSON.stringify({ status: live.status.hang, targets: live.view().targets })}`);
     assert.equal(live.status.hang.state, 'done');
-    assert.ok(live.results.hang.sites.some((s) => s.verdict === 'Unsafe') || live.results.hang.notChecked.length);
+    assert.deepEqual(live.targets.map((t) => t.name).sort(), ['intranet/Shop.slnx', 'legacy/Legacy.csproj', 'shop/Shop.slnx']);
+    for (const t of live.targets) assert.ok(t.sites?.some((s) => s.verdict === 'Unsafe') || t.notChecked?.length, t.name);
+    log('ok   every project is checked for hangs, or named as not checked');
 
     await panel.heard({ type: 'open', file: '../../outside.ts', line: 1 });
-    await panel.heard({ type: 'open', file: 'jobs/feed.py', line: 1 });
+    await panel.heard({ type: 'open', file: 'shop/jobs/feed.py', line: 1 });
     assert.equal(path.basename(vscode.window.activeTextEditor.document.fileName), 'feed.py');
     log('ok   a click opens the file');
+
+    const [a, b] = live.results.copies.find((g) => g.functions[0].file.startsWith('shop/jobs')).functions.filter((x) => x.file.startsWith('intranet/'));
+    await panel.heard({ type: 'compare', a, b });
+    const tab = await until('two copies open side by side', () => vscode.window.tabGroups.all.flatMap((g) => g.tabs).find((t) => t.input instanceof vscode.TabInputTextDiff));
+    const [left, right] = await Promise.all([tab.input.original, tab.input.modified].map((u) => vscode.workspace.openTextDocument(u)));
+    assert.match(left.getText(), /^def product_slug[^]*untitled"$/);
+    assert.match(right.getText(), /^def page_slug[^]*untitled"$/);
+    await vscode.commands.executeCommand('workbench.view.extension.imara');
+    await until('the icon at the side opens the list', () => list.view.visible);
+    assert.ok(list.provider.getChildren().some((s) => s.label === 'Repeated code'));
+    const [first] = list.provider.getChildren().find((s) => s.label === 'Repeated code').children[0].children;
+    await vscode.commands.executeCommand(list.provider.getTreeItem(first).command.command, first.at);
+    assert.equal(vscode.window.activeTextEditor.document.fileName, live.locate(first.at.file));
+    assert.deepEqual(wrong, []);
+    log('ok   the page had no errors');
   } catch (error) {
     log(`FAIL ${error.stack}`);
     throw error;

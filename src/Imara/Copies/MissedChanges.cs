@@ -30,11 +30,12 @@ internal static class MissedChanges
     /// <summary>How many tokens on each side must match for a place in another copy to be the same place.</summary>
     private const int Neighbours = 5;
 
+    /// <param name="repository">Whose history this is. The other copy may be in another one.</param>
     /// <returns>The missed changes, newest first, and for each function that has a copy the commits that changed it.</returns>
-    public static (List<MissedChange> Missed, Dictionary<Function, HashSet<string>> Edits) Find(IReadOnlyList<CopyPair> pairs, GitHistory history, IReadOnlyList<FileChange>? only = null)
+    public static (List<MissedChange> Missed, Dictionary<Function, HashSet<string>> Edits) Find(IReadOnlyList<CopyPair> pairs, GitHistory history, IReadOnlyList<FileChange>? only = null, int repository = 0)
     {
         var editedBy = new Dictionary<Function, HashSet<string>>();
-        var copies = pairs.SelectMany(p => new[] { (Of: p.A, Copy: p.B, p.Shared), (Of: p.B, Copy: p.A, p.Shared) })
+        var copies = pairs.SelectMany(p => new[] { (Of: p.A, Copy: p.B, p.Shared), (Of: p.B, Copy: p.A, p.Shared) }).Where(p => p.Of.File.Repository == repository)
             .GroupBy(p => (p.Of.File.Path, p.Of.Name)).ToLookup(g => g.Key.Path);
         var versions = new Dictionary<string, SourceFile?>();
         var found = new List<(Commit Commit, Function Changed, Function Missed, double Shared, MissedEdit Edit)>();
@@ -74,7 +75,7 @@ internal static class MissedChanges
 
         // A change inside a nested function is seen again in every function around it. Keep the innermost, then put
         // together what one commit missed between the same two functions.
-        return ([.. found.GroupBy(f => (f.Commit.Id, f.Changed.File.Path, f.Edit.ChangedLine, Other: f.Missed.File.Path, f.Edit.MissedLine, f.Edit.New))
+        return ([.. found.GroupBy(f => (f.Commit.Id, f.Changed.File.Path, f.Edit.ChangedLine, Other: f.Missed.File, f.Edit.MissedLine, f.Edit.New))
             .Select(g => g.MinBy(f => f.Changed.Length + f.Missed.Length))
             .GroupBy(f => (f.Commit.Id, f.Changed.File.Path, f.Edit.ChangedLine, f.Edit.New))
             .SelectMany(g => g.Where(f => f.Changed == g.MinBy(o => o.Changed.Length).Changed))

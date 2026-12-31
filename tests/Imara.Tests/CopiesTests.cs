@@ -45,7 +45,7 @@ public sealed class CopiesTests : IDisposable
         }
     }
 
-    private CopiesResult Check(string? since = null) => CopiesCommand.Check(_root, since)!;
+    private CopiesResult Check(string? since = null) => CopiesCommand.Check([_root], since);
 
     private static string Save(string name, string guard = "", string url = "'/api/items'") => $$"""
         export async function {{name}}(form, setError, setSaving) {
@@ -58,6 +58,7 @@ public sealed class CopiesTests : IDisposable
         }
         """;
 
+    private const string Steps = "\n  let step = 0;\n  for (const part of form.parts) {\n    if (part.done) { step += part.size * 2; } else { step -= part.left + 1; }\n    form.report(step, part.name, part.kind, part.owner);\n  }";
     private const string Guard = "\n  if (form.title.length > 100) { throw new Error('too long'); }";
 
     [Fact]
@@ -126,7 +127,7 @@ public sealed class CopiesTests : IDisposable
         Assert.StartsWith("CHANGES THAT MAY HAVE MISSED A COPY: 1", CopiesCommand.ToText(result, all: false), StringComparison.Ordinal);
         Write(("edit.ts", Save("saveEdit", Guard)));
         Assert.Empty(Check("HEAD").Missed);
-        Assert.Null(CopiesCommand.Check(_root, "no-such-commit"));
+        Assert.NotNull(Assert.Single(Check("no-such-commit").Folders).Error);
     }
 
     [Fact]
@@ -135,9 +136,9 @@ public sealed class CopiesTests : IDisposable
         Commit("first", ("create.ts", Save("saveNew")), ("edit.ts", Save("saveEdit")));
         Commit("Limit the title", ("create.ts", Save("saveNew", Guard)));
         Assert.Contains(Check().Missed, m => m.IsLikely);
-        Assert.Equal(0, CopiesCommand.Run(_root, null, false, false, TextWriter.Null, TextWriter.Null));
-        Assert.Equal(1, CopiesCommand.Run(_root, "HEAD~1", false, false, TextWriter.Null, TextWriter.Null));
-        Assert.Equal(0, CopiesCommand.Run(_root, "HEAD", false, false, TextWriter.Null, TextWriter.Null));
+        Assert.Equal(0, CopiesCommand.Run([_root], null, false, false, TextWriter.Null, TextWriter.Null));
+        Assert.Equal(1, CopiesCommand.Run([_root], "HEAD~1", false, false, TextWriter.Null, TextWriter.Null));
+        Assert.Equal(0, CopiesCommand.Run([_root], "HEAD", false, false, TextWriter.Null, TextWriter.Null));
     }
 
     [Theory]
@@ -155,6 +156,16 @@ public sealed class CopiesTests : IDisposable
         var group = Assert.Single(Check().Groups);
         Assert.Equal(["a.ts", "b/b.ts"], group.Functions.Select(f => f.File.Path));
         Assert.Equal((1, 9), (group.Repeated, group.ExtraLines));
+        Assert.Equal(1, group.Alike);
+    }
+
+    [Fact]
+    public void Copies_are_called_the_same_only_when_nothing_but_their_own_names_differs()
+    {
+        Commit("first", ("a.ts", Save("save", Guard + Steps)), ("b.ts", Save("store", Guard + Steps).Replace("length", "size", StringComparison.Ordinal)));
+        var group = Assert.Single(Check().Groups);
+        Assert.InRange(group.Alike, 0.9, 0.99);
+        Assert.Contains("not identical", group.Advice, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -171,9 +182,60 @@ public sealed class CopiesTests : IDisposable
     public void A_folder_without_git_or_without_code_is_never_called_clean()
     {
         var (output, error) = (new StringWriter(), new StringWriter());
-        Assert.Equal(2, CopiesCommand.Run(_root, null, false, false, output, error));
+        Assert.Equal(2, CopiesCommand.Run([_root], null, false, false, output, error));
         Assert.Contains("no TypeScript", error.ToString(), StringComparison.Ordinal);
         Assert.Empty(output.ToString());
+    }
+
+    [Theory]
+    [InlineData("A.cs", "static class A { public static string Slug(string title, int most) { BODY } }", "B.cs", "static class B { static string Name(string title, int most) { BODY } }", "a static class", "(this string title)")]
+    [InlineData("A.cs", "class A { public static string Slug(int title, int most) { BODY } }", "B.cs", "class B { static string Name(int title, int most) { BODY } }", "a static class", null)]
+    [InlineData("A.cs", "class A { static string Slug(HttpContext title, int most) { BODY } }", "B.cs", "class B { static string Name(HttpContext title, int most) { BODY } }", "a static class", null)]
+    [InlineData("A.cs", "class A { public string Slug(string title, int most) { BODY } }", "B.cs", "class B { string Name(string title, int most) { BODY } }", "Pass in what it reads", null)]
+    [InlineData("A.cs", "class A { public A(string title, int most) { BODY } }", "B.cs", "class B { public B(string title, int most) { BODY } }", "each constructor", null)]
+    [InlineData("a.cs", "static class A { static string One(Dictionary<string, int> title, int most) { BODY } static string Two(Dictionary<string, int> title, int most) { BODY } }", "b.cs", "class B { }", "in this file", "(this Dictionary<string, int> title)")]
+    [InlineData("a.ts", "export function slug(title, most) { BODY }", "b.ts", "function name(title, most) { BODY }", "Export one function from a shared file", null)]
+    [InlineData("a.ts", "import { Component } from '@angular/core'; class A { slug(title, most) { this.log(); BODY } }", "b.ts", "import { Component } from '@angular/core'; class B { name(title, most) { this.log(); BODY } }", "shared service", null)]
+    [InlineData("a.ts", "function useSlug(title, most) { BODY }", "b.ts", "function useName(title, most) { BODY }", "Export one hook", null)]
+    public void Advice_fits_the_language_and_the_place(string path, string code, string otherPath, string other, string expected, string? extension)
+    {
+        const string Body = "\nvar x = title.Trim();\nfor (var i = 0; i < x.Length; i++) { if (x[i] == most) { x = x.Replace(most, i); }\nelse { x = x + i * 2; } }\nlog(x, most, title);\nsend(x, title, most, x.Length);\nreturn x.Substring(0, SIZE);";
+        Commit("first", (path, code.Replace("BODY", Body.Replace("SIZE", "20", StringComparison.Ordinal), StringComparison.Ordinal)),
+            (otherPath, other.Replace("BODY", Body.Replace("SIZE", "50", StringComparison.Ordinal), StringComparison.Ordinal)));
+        var group = Assert.Single(Check().Groups);
+        Assert.Contains(expected, group.Advice, StringComparison.Ordinal);
+        Assert.Equal(extension is not null, group.Advice.Contains("extension method", StringComparison.Ordinal));
+        Assert.Contains(extension ?? "", group.Advice, StringComparison.Ordinal);
+        Assert.Equal(path != "a.cs", group.Advice.Contains("They differ only in 20 / 50: make that a parameter.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Copies_are_found_across_repositories_that_use_the_same_paths()
+    {
+        string[] both = [Path.Combine(_root, "one"), Path.Combine(_root, "two")];
+        foreach (var folder in both)
+        {
+            Write((Path.Combine(folder, "a.ts"), Save("save", Steps)));
+            Git("-C", folder, "init", "-q");
+            Git("-C", folder, "add", "-A");
+            Git("-C", folder, "commit", "-q", "-m", "first");
+        }
+
+        var group = Assert.Single(CopiesCommand.Check(both).Groups);
+        Assert.Equal([0, 1], group.Functions.Select(f => f.File.Repository));
+        Assert.Contains("a package that all of these projects install", group.Advice, StringComparison.Ordinal);
+        Assert.Contains("two/a.ts:1  save", CopiesCommand.ToText(CopiesCommand.Check(both), all: false), StringComparison.Ordinal);
+
+        // One that cannot be read is named, and the others still are read.
+        Directory.CreateDirectory(Path.Combine(both[0], "sub"));
+        var part = CopiesCommand.Check([both[0], Path.Combine(both[0], "sub"), both[1]]);
+        Assert.Single(part.Groups);
+        Assert.Equal([true, false, true], part.Folders.Select(f => f.Error is null));
+        Assert.Equal(2, CopiesCommand.Run([both[0], Path.Combine(both[0], "sub"), both[1]], null, true, false, TextWriter.Null, TextWriter.Null));
+
+        Write((Path.Combine(both[1], "a.ts"), Save("save", Guard + Steps)));
+        var missed = Assert.Single(CopiesCommand.Check(both, "HEAD").Missed);
+        Assert.Equal((1, 0), (missed.Changed.File.Repository, missed.Missed.File.Repository));
     }
 
     /// <summary>The differences are applied to the old text, which must give the new one, for many random texts.</summary>

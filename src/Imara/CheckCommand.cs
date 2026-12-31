@@ -113,13 +113,11 @@ internal static class CheckCommand
     internal static string ToText(CheckResult result, string root)
     {
         var text = new StringWriter();
-        Describe(Job.Program, "run a program and capture its output", result.Suggested is { } suggested
-            ? $"{suggested.ShortName} does all of it in one call{(suggested.Limit == LimitedBy.Always ? "" : ", if you give it a time limit")}."
-            : "Write one shared helper that reads both streams while it waits with a time limit.");
+        Describe(Job.Program, "run a program and capture its output");
         if (result.Sites.Any(s => s.Job == Job.Download && s.Verdict != Verdict.NotApplicable))
         {
             text.WriteLine();
-            Describe(Job.Download, "download something as a stream", "Give each read a token from a CancellationTokenSource with a time. If the answer is small, leave out ResponseHeadersRead instead: the client's time limit then covers all of it.");
+            Describe(Job.Download, "download something as a stream");
         }
 
         var notJudged = result.Sites.Where(s => s.Verdict == Verdict.NotJudged).ToList();
@@ -157,7 +155,7 @@ internal static class CheckCommand
 
         return text.ToString().TrimEnd();
 
-        void Describe(Job job, string what, string advice)
+        void Describe(Job job, string what)
         {
             var bad = result.Unsafe.Where(s => s.Job == job).ToList();
             var safe = result.Sites.Where(s => s.Job == job && s.Verdict == Verdict.Safe).ToList();
@@ -179,7 +177,7 @@ internal static class CheckCommand
             }
 
             text.WriteLine();
-            text.WriteLine(safe.Count > 0 ? "These methods already do it safely. Reuse one instead of writing another:" : $"No method here does it safely yet. {advice}");
+            text.WriteLine(safe.Count > 0 ? "These methods already do it safely. Reuse one instead of writing another:" : $"No method here does it safely yet. {Advice(result, job)}");
             foreach (var site in safe)
             {
                 text.WriteLine($"  {At(site, root)}  {site.Method}");
@@ -187,9 +185,19 @@ internal static class CheckCommand
         }
     }
 
+    /// <summary>What to do when no method here does it safely yet.</summary>
+    private static string Advice(CheckResult result, Job job) => job == Job.Download
+        ? "Give each read a token from a CancellationTokenSource with a time. If the answer is small, leave out ResponseHeadersRead instead: the client's time limit then covers all of it."
+        : result.Suggested is { } suggested ? $"{suggested.ShortName} does all of it in one call{(suggested.Limit == LimitedBy.Always ? "" : ", if you give it a time limit")}."
+        : "Write one shared helper that reads both streams while it waits with a time limit.";
+
+    private static string? Advice(CheckResult result, CheckedMethod site, string root) => site.Verdict != Verdict.Unsafe ? null
+        : result.Sites.FirstOrDefault(s => s.Job == site.Job && s.Verdict == Verdict.Safe) is { } safe ? $"{safe.Method} ({At(safe, root)}) already does this safely. Use it here if it fits."
+        : Advice(result, site.Job);
+
     internal static string ToJson(CheckResult result, string root) => JsonSerializer.Serialize(new
     {
-        Sites = result.Sites.Select(s => new { File = Relative(s, root), s.Line, s.Method, Job = s.Job.ToString(), Verdict = s.Verdict.ToString(), s.Problems, s.Reason }),
+        Sites = result.Sites.Select(s => new { File = Relative(s, root), s.Line, s.Method, Job = s.Job.ToString(), Verdict = s.Verdict.ToString(), s.Problems, s.Reason, Advice = Advice(result, s, root) }),
         result.NotChecked,
         result.TestProjectsSkipped,
         result.GeneratedSkipped,

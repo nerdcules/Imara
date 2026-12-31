@@ -1,16 +1,24 @@
 # Imara for VS Code
 
-A live picture of three things in your project:
+A live picture of three things in all the projects of your window:
 
-- **Repeated code.** An arch joins copies of the same function. The thicker the arch, the more commits had to edit more than one of them.
-- **Changes that missed a copy.** You repair one copy and save. A moving dashed arch runs to each copy that still has the old code, and that copy gets a warning in the editor.
+- **Repeated code.** A grid shows which files, folders or projects repeat each other: the stronger a square's colour, the more lines. Choose a square to list the copies, and **Compare** to see two side by side. **Functions** draws an arch between copies instead: the thicker it is, the more commits had to edit more than one of them.
+- **Changes that missed a copy.** You repair one copy and save. Each copy that still has the old code is marked with a dashed line, and gets a warning in the editor.
 - **C# methods that can hang**, because they run a program or download something with no working time limit.
 
-![The live view of a made-up C# shop: arches join repeated functions, and a dashed arch runs from a changed function to two copies with the old code](media/screenshot.png)
+![The live view of a made-up shop with three projects: a grid of files shows which ones repeat each other, two dashed squares mark copies with the old code, and a list names C# methods that can hang](media/screenshot.png)
 
 *The project is made up; the results are Imara's own.*
 
 Run **Imara: Open Live View**, or click *Imara* in the status bar. The view updates when you save, and also when an AI agent or git changes files on disk. Above a function, a line says how many copies it has; click it to see them.
+
+The Imara icon in the bar at the side opens the same findings as a list; its number counts missed copies and methods that can hang.
+
+Each group of copies comes with **advice**: where to put the one that stays, which values to make parameters, and when a C# method could be an extension method. It follows fixed rules from what the code shows, so treat it as a start, not a decision.
+
+Filter by project, file or function, or show only missed copies, repeated code or hangs. The line under the title lists every project and solution, and says which could not be read and why.
+
+**Are copies the same, or only the same in name?** Imara compares the code. Two functions that are both called `save` are not copies unless their code is. "The same code" means that only the functions' own names, layout, comments, text in quotes or numbers differ. Otherwise the view says how alike they are, from 90%.
 
 ## Install
 
@@ -38,7 +46,7 @@ With a `.vsix` file from the [releases page](https://github.com/nerdcules/Imara/
 |---|---|
 | `imara.live` | Scan again when a source file changes. On by default. |
 | `imara.hangChecks` | `onSave` (default), `manual` or `off`. This check loads the whole solution, so it is the slower one. |
-| `imara.solution` | The solution to check. When empty, Imara takes the one nearest the top. |
+| `imara.solution` | The solution to check, for each folder. When empty, Imara checks every solution it finds, and the projects that are in none. |
 | `imara.codeLens` | The line above functions that have copies. |
 | `imara.path` | Another `imara` program to use instead of the one inside the extension. |
 
@@ -49,8 +57,9 @@ With a `.vsix` file from the [releases page](https://github.com/nerdcules/Imara/
 - It reads the files git tracks. A new file counts after `git add`.
 - An edit that changes only a number or a text is not reported as missed: copies often differ there on purpose.
 - Copies that differ in more than about a tenth of their code are no longer listed as repeated.
-- Copies: TypeScript, JavaScript, C# and Python. Hangs: C# only, without test projects, and the solution must be restored.
-- In a window with several folders, it looks at the first.
+- Copies: TypeScript, JavaScript, C# and Python. Hangs: C# only, without test projects, and the solution must be restored. .NET Framework 4.8 projects work too, in the old format as well as the new.
+- A project that git does not track is checked for hangs, but not read for copies. The view names it.
+- It checks at most 12 solutions.
 - It does not run in Restricted Mode: checking C# loads the project with MSBuild, which can run code from it.
 
 How often Imara is right is in the [main README](https://github.com/nerdcules/Imara#limits).

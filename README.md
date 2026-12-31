@@ -111,7 +111,7 @@ The two checks work separately:
 
 The extension in [`vscode`](vscode) draws all of this as you work: which functions are copies, which copies your last change missed, and which methods can hang.
 
-[![The live view of a made-up shop](vscode/media/screenshot.png)](vscode)
+[![The live view of a made-up C# shop](vscode/media/screenshot.png)](vscode)
 
 ## CodeGraph
 

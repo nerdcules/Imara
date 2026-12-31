@@ -57,7 +57,7 @@ function drawNumbers() {
   };
   $('numbers').replaceChildren(
     show(n.missed, 'copies your change may have missed', 'missed'),
-    show(n.unsafe, 'methods can hang', 'bad'),
+    show(n.unsafe, 'C# methods can hang', 'bad'),
     show(n.repeated, 'functions exist more than once'),
     show(n.extraLines, 'extra lines', null, sparkline(state.history)));
 }

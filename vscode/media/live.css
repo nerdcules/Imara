@@ -17,6 +17,7 @@ body { margin: 0; padding: 20px 24px 40px; background: var(--bg); color: var(--i
 h1, h2, p, dl, dd, ol { margin: 0; padding: 0; }
 h1 { font-size: 1.4em; font-weight: 600; line-height: 1.2; overflow-wrap: anywhere; }
 h2 { font-size: 1.1em; font-weight: 600; margin-bottom: 4px; }
+h2 small { font-size: .88em; font-weight: 400; color: var(--soft); margin-left: 6px; }
 .soft, #status { color: var(--soft); }
 header { display: flex; align-items: center; gap: 12px; }
 header > div { flex: 1; }

@@ -6,7 +6,7 @@ A live picture of three things in your project:
 - **Changes that missed a copy.** You repair one copy and save. A moving dashed arch runs to each copy that still has the old code, and that copy gets a warning in the editor.
 - **C# methods that can hang**, because they run a program or download something with no working time limit.
 
-![The live view of a made-up shop: arches join repeated functions, and a dashed arch runs from a changed function to two copies with the old code](media/screenshot.png)
+![The live view of a made-up C# shop: arches join repeated functions, and a dashed arch runs from a changed function to two copies with the old code](media/screenshot.png)
 
 *The project is made up; the results are Imara's own.*
 
